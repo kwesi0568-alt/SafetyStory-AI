@@ -126,10 +126,9 @@ export const Navbar: React.FC<NavbarProps> = ({
 
             <div
               className="hidden sm:flex items-center space-x-2 text-[10px] uppercase font-bold tracking-widest px-3 py-1.5 rounded-sm border border-[#1C1C1C]/10 bg-[#F5F2ED] text-[#1C1C1C]"
-              title="Editorial Intelligence Engine Online"
+              title="Editorial Safety Communications Studio"
             >
-              <span className="w-2 h-2 rounded-full bg-[#FF5F1F] animate-pulse" />
-              <span>Gemini 3.7 Online</span>
+              <span>Editorial Safety Lab</span>
             </div>
           </div>
         </div>

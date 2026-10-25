@@ -1,21 +1,30 @@
-import React, { useState, useRef } from "react";
+import React, { useState, useRef, useMemo } from "react";
 import {
   Sparkles,
   Download,
   Printer,
   Sliders,
   Palette,
-  Type,
   Shield,
   AlertTriangle,
   Zap,
   HardHat,
   Flame,
-  Eye,
   Lock,
-  RotateCcw,
+  FileCode,
+  Image as ImageIcon,
+  Copy,
+  Check,
+  Eye,
+  RefreshCw,
 } from "lucide-react";
 import { SafetyCampaign } from "../types";
+import {
+  generatePosterSVG,
+  downloadPosterAsPNG,
+  downloadPosterAsSVG,
+  PosterSVGData,
+} from "../utils/posterSvg";
 
 interface PosterStudioViewProps {
   campaign: SafetyCampaign;
@@ -27,14 +36,44 @@ type StyleType = "industrial" | "swiss" | "comic" | "blueprint";
 export const PosterStudioView: React.FC<PosterStudioViewProps> = ({ campaign }) => {
   const posterConcept = campaign.multimediaConcepts?.posterConcept;
 
-  const [headline, setHeadline] = useState(posterConcept?.headline || "YOUR HARNESS IS NOT A BURDEN. IT IS YOUR LIFE.");
-  const [subheadline, setSubheadline] = useState(posterConcept?.subheadline || campaign.slogan || "100% Tie-Off. Zero Compromise.");
-  const [callToAction, setCallToAction] = useState(posterConcept?.callToAction || "Inspect before use. Connect with intention. Protect every step.");
+  const [headline, setHeadline] = useState(
+    posterConcept?.headline || "YOUR HARNESS IS NOT A BURDEN. IT IS YOUR LIFE."
+  );
+  const [subheadline, setSubheadline] = useState(
+    posterConcept?.subheadline || campaign.slogan || "100% Tie-Off. Zero Compromise."
+  );
+  const [callToAction, setCallToAction] = useState(
+    posterConcept?.callToAction || "Inspect before use. Connect with intention. Protect every step."
+  );
   const [selectedPalette, setSelectedPalette] = useState<PaletteType>("yellow");
   const [selectedStyle, setSelectedStyle] = useState<StyleType>("industrial");
   const [selectedIcon, setSelectedIcon] = useState<"shield" | "alert" | "zap" | "hardhat" | "flame" | "lock">("shield");
+  const [viewMode, setViewMode] = useState<"svgCanvas" | "styledPreview">("svgCanvas");
+  const [showCode, setShowCode] = useState(false);
+  const [copiedCode, setCopiedCode] = useState(false);
+  const [isExportingPng, setIsExportingPng] = useState(false);
 
+  const svgContainerRef = useRef<HTMLDivElement>(null);
   const posterRef = useRef<HTMLDivElement>(null);
+
+  // Map palette to hex for generatePosterSVG
+  const getPaletteHex = (p: PaletteType): string => {
+    switch (p) {
+      case "yellow":
+        return "#FFC107";
+      case "orange":
+        return "#FF5F1F";
+      case "red":
+        return "#E11D48";
+      case "green":
+        return "#10B981";
+      case "cyan":
+        return "#0284C7";
+      case "dark":
+      default:
+        return "#1C1C1C";
+    }
+  };
 
   const getPaletteClasses = () => {
     switch (selectedPalette) {
@@ -44,7 +83,6 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({ campaign }) 
           accentBg: "bg-slate-950 text-amber-400",
           border: "border-slate-950",
           badge: "bg-slate-950 text-amber-300",
-          stripes: "bg-stripes-yellow",
         };
       case "orange":
         return {
@@ -52,7 +90,6 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({ campaign }) 
           accentBg: "bg-slate-950 text-orange-400",
           border: "border-slate-950",
           badge: "bg-slate-950 text-orange-300",
-          stripes: "bg-stripes-orange",
         };
       case "red":
         return {
@@ -60,7 +97,6 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({ campaign }) 
           accentBg: "bg-slate-950 text-rose-400",
           border: "border-slate-950",
           badge: "bg-slate-950 text-rose-300",
-          stripes: "bg-stripes-red",
         };
       case "green":
         return {
@@ -68,7 +104,6 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({ campaign }) 
           accentBg: "bg-slate-950 text-emerald-300",
           border: "border-slate-950",
           badge: "bg-slate-950 text-emerald-300",
-          stripes: "bg-stripes-green",
         };
       case "cyan":
         return {
@@ -76,7 +111,6 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({ campaign }) 
           accentBg: "bg-slate-950 text-cyan-300",
           border: "border-slate-950",
           badge: "bg-slate-950 text-cyan-300",
-          stripes: "bg-stripes-cyan",
         };
       case "dark":
       default:
@@ -85,78 +119,155 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({ campaign }) 
           accentBg: "bg-amber-500 text-slate-950",
           border: "border-slate-800",
           badge: "bg-amber-500/20 text-amber-300 border border-amber-500/40",
-          stripes: "bg-stripes-dark",
         };
     }
   };
 
   const palette = getPaletteClasses();
 
+  // Generated SVG Markup with clean text wrapping
+  const currentSvgMarkup = useMemo(() => {
+    return generatePosterSVG({
+      mainHeadline: headline,
+      subheadline: subheadline,
+      directivePrompt: callToAction,
+      paletteColor: getPaletteHex(selectedPalette),
+    });
+  }, [headline, subheadline, callToAction, selectedPalette]);
+
+  const handleDownloadPNG = () => {
+    setIsExportingPng(true);
+    try {
+      // Find rendered SVG element in DOM or pass raw SVG markup
+      const svgElement = svgContainerRef.current?.querySelector("svg");
+      const target = svgElement || currentSvgMarkup;
+      downloadPosterAsPNG(target, `SafetyPoster_${campaign.id || "Site"}.png`);
+    } catch (e) {
+      console.error("Error exporting poster as PNG:", e);
+    } finally {
+      setTimeout(() => setIsExportingPng(false), 800);
+    }
+  };
+
+  const handleDownloadSVG = () => {
+    downloadPosterAsSVG(currentSvgMarkup, `SafetyPoster_${campaign.id || "Site"}.svg`);
+  };
+
+  const handleCopySvgCode = () => {
+    navigator.clipboard.writeText(currentSvgMarkup);
+    setCopiedCode(true);
+    setTimeout(() => setCopiedCode(false), 2000);
+  };
+
   const handlePrint = () => {
     window.print();
   };
 
-  const handleDownloadSVG = () => {
-    if (!posterRef.current) return;
-    const svgContent = `
-<svg xmlns="http://www.w3.org/2000/svg" width="800" height="1100" viewBox="0 0 800 1100">
-  <rect width="800" height="1100" fill="${selectedPalette === "yellow" ? "#FBBF24" : selectedPalette === "orange" ? "#F97316" : selectedPalette === "red" ? "#E11D48" : "#0F172A"}" />
-  <rect x="30" y="30" width="740" height="1040" fill="none" stroke="#000000" stroke-width="12" />
-  <text x="400" y="140" font-family="sans-serif" font-size="24" font-weight="900" text-anchor="middle" fill="#000000" letter-spacing="4">SAFETYSTORY AI • ZERO COMPROMISE</text>
-  <line x1="50" y1="170" x2="750" y2="170" stroke="#000000" stroke-width="4" />
-  <text x="400" y="320" font-family="sans-serif" font-size="44" font-weight="900" text-anchor="middle" fill="#000000">
-    <tspan x="400" dy="0">${headline.slice(0, 30)}</tspan>
-    <tspan x="400" dy="55">${headline.slice(30, 65)}</tspan>
-  </text>
-  <rect x="80" y="470" width="640" height="120" fill="#000000" rx="16" />
-  <text x="400" y="540" font-family="sans-serif" font-size="28" font-weight="bold" text-anchor="middle" fill="#FFFFFF">${subheadline}</text>
-  <text x="400" y="740" font-family="sans-serif" font-size="22" text-anchor="middle" fill="#000000">${callToAction}</text>
-  <text x="400" y="980" font-family="sans-serif" font-size="16" font-weight="bold" text-anchor="middle" fill="#000000">CAMPAIGN: ${campaign.campaignTitle}</text>
-</svg>
-`;
-    const blob = new Blob([svgContent], { type: "image/svg+xml" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `Safety_Poster_${campaign.id}.svg`;
-    link.click();
-    URL.revokeObjectURL(url);
-  };
-
   return (
     <div className="space-y-8 max-w-6xl mx-auto py-6">
-      {/* Header */}
+      {/* Top Action & Navigation Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-6 rounded-sm bg-white border border-[#1C1C1C]/10 shadow-sm">
         <div>
           <div className="flex items-center space-x-2 text-[10px] font-bold uppercase tracking-widest text-[#FF5F1F] mb-1">
             <Palette className="w-3.5 h-3.5" />
-            <span>Interactive Visual Studio &bull; Site Poster Architect</span>
+            <span>Frontend SVG Module &bull; Text-Wrapped Canvas Engine</span>
           </div>
           <h2 className="text-2xl sm:text-3xl font-serif italic text-[#1C1C1C]">
-            Customizable Site Poster Designer
+            Site Poster &amp; Signage Studio
           </h2>
           <p className="text-xs text-[#1C1C1C]/60 font-serif italic mt-0.5">
-            Instant high-impact visual layouts ready for shopfloor boards, job trailers, and safety kiosks.
+            Dynamically wrapped SVG markup generator with high-resolution 1600&times;2400 PNG gallery export.
           </p>
         </div>
 
-        <div className="flex items-center space-x-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {/* View Toggle */}
+          <div className="flex items-center p-1 bg-[#F5F2ED] rounded-sm border border-[#1C1C1C]/10 text-xs">
+            <button
+              onClick={() => setViewMode("svgCanvas")}
+              className={`px-3 py-1.5 rounded-sm font-bold uppercase tracking-wider text-[10px] transition cursor-pointer ${
+                viewMode === "svgCanvas"
+                  ? "bg-[#1C1C1C] text-white shadow-sm"
+                  : "text-[#1C1C1C]/60 hover:text-[#1C1C1C]"
+              }`}
+            >
+              Standard SVG Canvas
+            </button>
+            <button
+              onClick={() => setViewMode("styledPreview")}
+              className={`px-3 py-1.5 rounded-sm font-bold uppercase tracking-wider text-[10px] transition cursor-pointer ${
+                viewMode === "styledPreview"
+                  ? "bg-[#1C1C1C] text-white shadow-sm"
+                  : "text-[#1C1C1C]/60 hover:text-[#1C1C1C]"
+              }`}
+            >
+              Responsive Frame
+            </button>
+          </div>
+
+          <button
+            onClick={handleDownloadPNG}
+            disabled={isExportingPng}
+            className="flex items-center space-x-1.5 px-3.5 py-2 rounded-sm bg-[#FF5F1F] hover:bg-[#E04E13] text-white text-[11px] font-bold uppercase tracking-wider transition cursor-pointer shadow-sm disabled:opacity-50"
+            title="Convert SVG to 1600x2400 PNG via Offscreen Canvas"
+          >
+            {isExportingPng ? (
+              <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <ImageIcon className="w-3.5 h-3.5" />
+            )}
+            <span>{isExportingPng ? "Rasterizing..." : "Download PNG"}</span>
+          </button>
+
           <button
             onClick={handleDownloadSVG}
             className="flex items-center space-x-1.5 px-3.5 py-2 rounded-sm bg-white hover:bg-[#F0EFEC] text-[#1C1C1C] text-[11px] font-bold uppercase tracking-wider border border-[#1C1C1C]/10 transition cursor-pointer"
+            title="Download pure vector SVG"
           >
             <Download className="w-3.5 h-3.5 text-[#FF5F1F]" />
             <span>Download SVG</span>
           </button>
+
+          <button
+            onClick={() => setShowCode(!showCode)}
+            className="flex items-center space-x-1.5 px-3 py-2 rounded-sm bg-[#F5F2ED] hover:bg-[#ECE8E1] text-[#1C1C1C] text-[11px] font-bold uppercase tracking-wider border border-[#1C1C1C]/10 transition cursor-pointer"
+            title="Toggle SVG Markup View"
+          >
+            <FileCode className="w-3.5 h-3.5" />
+            <span>{showCode ? "Hide SVG" : "View SVG"}</span>
+          </button>
+
           <button
             onClick={handlePrint}
-            className="flex items-center space-x-1.5 px-3.5 py-2 rounded-sm bg-[#1C1C1C] hover:bg-[#FF5F1F] text-white text-[11px] font-bold uppercase tracking-wider transition cursor-pointer shadow-sm"
+            className="flex items-center space-x-1.5 px-3.5 py-2 rounded-sm bg-[#1C1C1C] hover:bg-[#333] text-white text-[11px] font-bold uppercase tracking-wider transition cursor-pointer shadow-sm"
           >
             <Printer className="w-3.5 h-3.5" />
-            <span>Print Poster</span>
+            <span>Print</span>
           </button>
         </div>
       </div>
+
+      {/* SVG Code Drawer */}
+      {showCode && (
+        <div className="p-5 rounded-sm bg-[#18181B] text-white border border-[#3F3F46] shadow-xl space-y-3 font-mono text-xs">
+          <div className="flex items-center justify-between border-b border-zinc-700 pb-2">
+            <span className="text-zinc-400 font-bold uppercase tracking-wider text-[11px] flex items-center space-x-2">
+              <FileCode className="w-4 h-4 text-[#FF5F1F]" />
+              <span>Clean Text-Wrapped SVG Markup</span>
+            </span>
+            <button
+              onClick={handleCopySvgCode}
+              className="flex items-center space-x-1 px-3 py-1 bg-zinc-800 hover:bg-zinc-700 text-white rounded-sm text-xs cursor-pointer"
+            >
+              {copiedCode ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+              <span>{copiedCode ? "Copied SVG" : "Copy SVG"}</span>
+            </button>
+          </div>
+          <pre className="p-3 bg-black/60 rounded-sm overflow-x-auto text-[11px] text-emerald-400 whitespace-pre leading-relaxed">
+            {currentSvgMarkup}
+          </pre>
+        </div>
+      )}
 
       {/* Main Studio Split Layout */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
@@ -170,7 +281,7 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({ campaign }) 
           {/* Color Palette Selector */}
           <div>
             <label className="text-[10px] font-bold uppercase tracking-wider text-[#1C1C1C]/60 block mb-2">
-              Color Palette
+              Color Palette (Background Canvas)
             </label>
             <div className="grid grid-cols-3 gap-2">
               {[
@@ -179,7 +290,7 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({ campaign }) 
                 { id: "red", label: "Critical Red", color: "bg-rose-600 text-white" },
                 { id: "green", label: "Safe Green", color: "bg-emerald-600 text-white" },
                 { id: "cyan", label: "Tech Slate", color: "bg-cyan-700 text-white" },
-                { id: "dark", label: "Monochrome Carbon", color: "bg-[#1C1C1C] text-[#FF5F1F] border border-black" },
+                { id: "dark", label: "Carbon Dark", color: "bg-[#1C1C1C] text-[#FF5F1F] border border-black" },
               ].map((p) => (
                 <button
                   key={p.id}
@@ -197,13 +308,13 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({ campaign }) 
           {/* Design Style */}
           <div>
             <label className="text-[10px] font-bold uppercase tracking-wider text-[#1C1C1C]/60 block mb-2">
-              Typography & Layout Style
+              Typography & Layout Archetype
             </label>
             <div className="grid grid-cols-2 gap-2">
               {[
                 { id: "industrial", label: "Bold Industrial" },
-                { id: "swiss", label: "Swiss Editorial Minimal" },
-                { id: "comic", label: "Narrative Pop-Art" },
+                { id: "swiss", label: "Swiss Minimalist" },
+                { id: "comic", label: "Narrative High-Contrast" },
                 { id: "blueprint", label: "Technical Blueprint" },
               ].map((s) => (
                 <button
@@ -258,7 +369,7 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({ campaign }) 
           <div className="space-y-3">
             <div>
               <label className="text-[10px] font-bold uppercase tracking-wider text-[#1C1C1C]/60 block mb-1">
-                Main Headline
+                Main Headline (Impact Display Text)
               </label>
               <textarea
                 rows={2}
@@ -270,7 +381,7 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({ campaign }) 
 
             <div>
               <label className="text-[10px] font-bold uppercase tracking-wider text-[#1C1C1C]/60 block mb-1">
-                Subheadline / Slogan
+                Subheadline (Dynamically Wrapped &lt;foreignObject&gt;)
               </label>
               <input
                 type="text"
@@ -282,7 +393,7 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({ campaign }) 
 
             <div>
               <label className="text-[10px] font-bold uppercase tracking-wider text-[#1C1C1C]/60 block mb-1">
-                Directive Action Prompt
+                Directive Action Prompt (Call to Action)
               </label>
               <textarea
                 rows={2}
@@ -295,48 +406,89 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({ campaign }) 
         </div>
 
         {/* Right Side: Live Poster Canvas */}
-        <div className="lg:col-span-7 flex justify-center">
-          <div
-            ref={posterRef}
-            className={`w-full max-w-md aspect-[3/4] rounded-sm p-6 sm:p-8 flex flex-col justify-between shadow-xl transition-all relative overflow-hidden border-8 ${palette.border} ${palette.bg}`}
-          >
-            {/* Top Hazard Bar */}
-            <div className="flex items-center justify-between border-b-2 border-current pb-3">
-              <div className="flex items-center space-x-2 font-bold uppercase text-xs tracking-widest font-serif">
-                {selectedIcon === "shield" && <Shield className="w-4 h-4 fill-current" />}
-                {selectedIcon === "alert" && <AlertTriangle className="w-4 h-4 fill-current" />}
-                {selectedIcon === "zap" && <Zap className="w-4 h-4 fill-current" />}
-                {selectedIcon === "hardhat" && <HardHat className="w-4 h-4 fill-current" />}
-                {selectedIcon === "flame" && <Flame className="w-4 h-4 fill-current" />}
-                {selectedIcon === "lock" && <Lock className="w-4 h-4 fill-current" />}
-                <span>SAFETY DIRECTIVE</span>
-              </div>
-              <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded-sm bg-black/20">
-                ZERO COMPROMISE
+        <div className="lg:col-span-7 flex flex-col items-center justify-center space-y-4">
+          {viewMode === "svgCanvas" ? (
+            /* Fix 1: Standard SVG Canvas with Dynamic Text Wrapping */
+            <div className="w-full flex flex-col items-center space-y-2">
+              <div
+                ref={svgContainerRef}
+                className="w-full max-w-md aspect-[2/3] rounded-sm shadow-2xl overflow-hidden border border-[#1C1C1C]/20 bg-white"
+                dangerouslySetInnerHTML={{ __html: currentSvgMarkup }}
+              />
+              <span className="text-[10px] font-mono text-[#1C1C1C]/50">
+                Vector 800&times;1200 SVG with &lt;foreignObject&gt; Text Wrapping
               </span>
             </div>
+          ) : (
+            /* Responsive HTML/CSS Frame */
+            <div className="w-full flex flex-col items-center space-y-2">
+              <div
+                ref={posterRef}
+                className={`w-full max-w-md aspect-[3/4] rounded-sm p-6 sm:p-8 flex flex-col justify-between shadow-xl transition-all relative overflow-hidden border-8 ${palette.border} ${palette.bg}`}
+              >
+                {/* Top Hazard Bar */}
+                <div className="flex items-center justify-between border-b-2 border-current pb-3">
+                  <div className="flex items-center space-x-2 font-bold uppercase text-xs tracking-widest font-serif">
+                    {selectedIcon === "shield" && <Shield className="w-4 h-4 fill-current" />}
+                    {selectedIcon === "alert" && <AlertTriangle className="w-4 h-4 fill-current" />}
+                    {selectedIcon === "zap" && <Zap className="w-4 h-4 fill-current" />}
+                    {selectedIcon === "hardhat" && <HardHat className="w-4 h-4 fill-current" />}
+                    {selectedIcon === "flame" && <Flame className="w-4 h-4 fill-current" />}
+                    {selectedIcon === "lock" && <Lock className="w-4 h-4 fill-current" />}
+                    <span>SAFETY DIRECTIVE</span>
+                  </div>
+                  <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded-sm bg-black/20">
+                    ZERO COMPROMISE
+                  </span>
+                </div>
 
-            {/* Poster Main Body */}
-            <div className="my-auto space-y-5 text-center">
-              <h1 className="text-2xl sm:text-3xl font-serif font-bold uppercase tracking-tight leading-tight">
-                {headline}
-              </h1>
+                {/* Poster Main Body */}
+                <div className="my-auto space-y-5 text-center">
+                  <h1 className="text-2xl sm:text-3xl font-serif font-bold uppercase tracking-tight leading-tight">
+                    {headline}
+                  </h1>
 
-              {/* Slogan Banner Block */}
-              <div className={`p-3 sm:p-4 rounded-sm font-serif font-bold uppercase tracking-wide text-xs sm:text-sm shadow-md ${palette.accentBg}`}>
-                &ldquo;{subheadline}&rdquo;
+                  {/* Slogan Banner Block */}
+                  <div
+                    className={`p-3 sm:p-4 rounded-sm font-serif font-bold uppercase tracking-wide text-xs sm:text-sm shadow-md ${palette.accentBg}`}
+                  >
+                    &ldquo;{subheadline}&rdquo;
+                  </div>
+
+                  <p className="text-xs sm:text-sm font-serif italic leading-relaxed px-2 opacity-90">
+                    {callToAction}
+                  </p>
+                </div>
+
+                {/* Bottom Footer Stamp */}
+                <div className="pt-3 border-t border-current/30 flex items-center justify-between text-[10px] font-bold uppercase tracking-widest opacity-80">
+                  <span>{campaign.industry}</span>
+                  <span>SafetyStory AI &bull; Protocol</span>
+                </div>
               </div>
-
-              <p className="text-xs sm:text-sm font-serif italic leading-relaxed px-2 opacity-90">
-                {callToAction}
-              </p>
+              <span className="text-[10px] font-mono text-[#1C1C1C]/50">
+                Responsive CSS Presentation View
+              </span>
             </div>
+          )}
 
-            {/* Bottom Footer Stamp */}
-            <div className="pt-3 border-t border-current/30 flex items-center justify-between text-[10px] font-bold uppercase tracking-widest opacity-80">
-              <span>{campaign.industry}</span>
-              <span>SafetyStory AI &bull; Protocol</span>
-            </div>
+          {/* Quick Action Footer */}
+          <div className="flex items-center space-x-3 text-xs pt-2">
+            <button
+              onClick={handleDownloadPNG}
+              className="flex items-center space-x-1 text-[#FF5F1F] font-bold uppercase tracking-wider hover:underline cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Export High-Res PNG (1600&times;2400)</span>
+            </button>
+            <span className="text-zinc-300">&bull;</span>
+            <button
+              onClick={handleDownloadSVG}
+              className="flex items-center space-x-1 text-[#1C1C1C] font-bold uppercase tracking-wider hover:underline cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Export SVG Vector</span>
+            </button>
           </div>
         </div>
       </div>

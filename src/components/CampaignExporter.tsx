@@ -1,6 +1,7 @@
 import React from "react";
-import { Download, FileCode, Printer, Check, X, FileText } from "lucide-react";
+import { Download, FileCode, Printer, Check, X, FileText, Image as ImageIcon } from "lucide-react";
 import { SafetyCampaign } from "../types";
+import { generatePosterSVG, downloadPosterAsPNG } from "../utils/posterSvg";
 
 interface CampaignExporterProps {
   campaign: SafetyCampaign | null;
@@ -109,6 +110,22 @@ export const CampaignExporter: React.FC<CampaignExporterProps> = ({
     URL.revokeObjectURL(url);
   };
 
+  const handleDownloadPosterPNG = () => {
+    const posterConcept = campaign.multimediaConcepts?.posterConcept;
+    const headline = posterConcept?.headline || campaign.campaignTitle;
+    const subheadline = posterConcept?.subheadline || campaign.slogan;
+    const directivePrompt = posterConcept?.callToAction || campaign.coreRuleSummary;
+
+    const svgMarkup = generatePosterSVG({
+      mainHeadline: headline,
+      subheadline: subheadline,
+      directivePrompt: directivePrompt,
+      paletteColor: "#FFC107",
+    });
+
+    downloadPosterAsPNG(svgMarkup, `SafetyPoster_${campaign.id}.png`);
+  };
+
   return (
     <div className="fixed inset-0 z-50 bg-[#1C1C1C]/60 backdrop-blur-sm flex items-center justify-center p-4">
       <div className="bg-white border border-[#1C1C1C]/10 rounded-sm p-6 sm:p-8 max-w-lg w-full shadow-2xl space-y-6">
@@ -184,6 +201,26 @@ export const CampaignExporter: React.FC<CampaignExporterProps> = ({
                 </span>
                 <span className="text-xs text-[#1C1C1C]/60 font-serif">
                   Backup or integrate with LMS / safety management systems
+                </span>
+              </div>
+            </div>
+            <Download className="w-4 h-4 text-[#1C1C1C]/40 group-hover:text-[#FF5F1F]" />
+          </button>
+
+          <button
+            onClick={handleDownloadPosterPNG}
+            className="w-full p-4 rounded-sm bg-[#F9F8F6] border border-[#1C1C1C]/10 hover:border-[#FF5F1F] flex items-center justify-between text-left transition group cursor-pointer"
+          >
+            <div className="flex items-center space-x-3">
+              <div className="p-2.5 rounded-sm bg-[#FFF9F5] text-[#FF5F1F] border border-[#FF5F1F]/20">
+                <ImageIcon className="w-5 h-5" />
+              </div>
+              <div>
+                <span className="text-sm font-serif font-bold text-[#1C1C1C] block group-hover:text-[#FF5F1F]">
+                  High-Resolution Site Poster (PNG)
+                </span>
+                <span className="text-xs text-[#1C1C1C]/60 font-serif">
+                  1600&times;2400 gallery-ready graphic generated from dynamic wrapped SVG
                 </span>
               </div>
             </div>

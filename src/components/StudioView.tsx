@@ -15,8 +15,9 @@ import {
   Eye,
   Zap,
   Lock,
+  Video,
 } from "lucide-react";
-import { SafetyCampaign } from "../types";
+import { SafetyCampaign, StoryboardScene } from "../types";
 import { NarrativeView } from "./NarrativeView";
 import { StoryboardView } from "./StoryboardView";
 import { ToolboxTalkView } from "./ToolboxTalkView";
@@ -24,16 +25,19 @@ import { InteractiveSimView } from "./InteractiveSimView";
 import { PosterStudioView } from "./PosterStudioView";
 import { MultimediaView } from "./MultimediaView";
 import { QuizView } from "./QuizView";
+import { VideoGeneratorView } from "./VideoGeneratorView";
 
 interface StudioViewProps {
   campaign: SafetyCampaign;
   onOpenExporter: () => void;
   onUpdateSceneImage?: (sceneNumber: number, imageUrl: string) => void;
+  onUpdateStoryboard?: (scenes: StoryboardScene[]) => void;
 }
 
 export type StudioSubTab =
   | "story"
   | "storyboard"
+  | "video"
   | "toolbox"
   | "simulator"
   | "posters"
@@ -44,6 +48,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
   campaign,
   onOpenExporter,
   onUpdateSceneImage,
+  onUpdateStoryboard,
 }) => {
   const [activeSubTab, setActiveSubTab] = useState<StudioSubTab>("story");
 
@@ -70,6 +75,9 @@ export const StudioView: React.FC<StudioViewProps> = ({
               <span className="text-[11px] font-serif italic text-[#1C1C1C]/60">
                 Target: {campaign.audience}
               </span>
+              <span className="text-[10px] font-bold uppercase tracking-widest px-2 py-0.5 rounded-sm bg-[#FFF7ED] text-[#FF5F1F] border border-[#FF5F1F]/20">
+                Workflow: Storyboard &rarr; Video &bull; Ready
+              </span>
             </div>
 
             <div className="space-y-1">
@@ -87,12 +95,20 @@ export const StudioView: React.FC<StudioViewProps> = ({
           </div>
 
           {/* Action buttons */}
-          <div className="flex items-center space-x-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              onClick={() => setActiveSubTab("video")}
+              className="flex items-center space-x-2 px-4 py-3 rounded-sm bg-[#FF5F1F] hover:bg-[#E04E13] text-white font-bold text-[11px] uppercase tracking-widest shadow-sm transition active:scale-95 cursor-pointer"
+            >
+              <Video className="w-4 h-4" />
+              <span>🎬 AI Video Studio</span>
+            </button>
+
             <button
               onClick={onOpenExporter}
-              className="flex items-center space-x-2 px-5 py-3 rounded-sm bg-[#1C1C1C] hover:bg-[#FF5F1F] text-white font-bold text-[11px] uppercase tracking-widest shadow-sm transition active:scale-95 cursor-pointer"
+              className="flex items-center space-x-2 px-4 py-3 rounded-sm bg-[#1C1C1C] hover:bg-[#333] text-white font-bold text-[11px] uppercase tracking-widest shadow-sm transition active:scale-95 cursor-pointer"
             >
-              <Download className="w-4 h-4 text-[#FF5F1F] group-hover:text-white" />
+              <Download className="w-4 h-4 text-[#FF5F1F]" />
               <span>Export Dossier</span>
             </button>
           </div>
@@ -163,6 +179,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
         {[
           { id: "story", label: "Story Theater & Voice", icon: BookOpen },
           { id: "storyboard", label: "Visual Storyboard", icon: Film },
+          { id: "video", label: "🎬 AI Video Studio", icon: Video },
           { id: "toolbox", label: "Toolbox Talk & Pledge", icon: ShieldCheck },
           { id: "simulator", label: "Branching Scenario Sim", icon: Gamepad2 },
           { id: "posters", label: "Poster Studio", icon: Palette },
@@ -181,7 +198,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                   : "text-[#1C1C1C]/60 hover:text-[#1C1C1C] hover:bg-[#F0EFEC]"
               }`}
             >
-              <Icon className="w-3.5 h-3.5 text-[#FF5F1F]" />
+              <Icon className={`w-3.5 h-3.5 ${tab.id === "video" ? "text-[#FF5F1F]" : "text-[#FF5F1F]"}`} />
               <span>{tab.label}</span>
             </button>
           );
@@ -192,7 +209,18 @@ export const StudioView: React.FC<StudioViewProps> = ({
       <div className="pt-2">
         {activeSubTab === "story" && <NarrativeView campaign={campaign} />}
         {activeSubTab === "storyboard" && (
-          <StoryboardView campaign={campaign} onUpdateSceneImage={onUpdateSceneImage} />
+          <StoryboardView
+            campaign={campaign}
+            onUpdateSceneImage={onUpdateSceneImage}
+            onNavigateToVideo={() => setActiveSubTab("video")}
+          />
+        )}
+        {activeSubTab === "video" && (
+          <VideoGeneratorView
+            campaign={campaign}
+            onUpdateStoryboard={onUpdateStoryboard}
+            onSwitchToStoryboard={() => setActiveSubTab("storyboard")}
+          />
         )}
         {activeSubTab === "toolbox" && <ToolboxTalkView campaign={campaign} />}
         {activeSubTab === "simulator" && <InteractiveSimView campaign={campaign} />}

@@ -11,8 +11,65 @@ import { IdeaVault } from "./components/IdeaVault";
 import { LibraryView } from "./components/LibraryView";
 import { CampaignExporter } from "./components/CampaignExporter";
 import { PRESET_CAMPAIGNS } from "./data/presets";
-import { SafetyCampaign, CreateCampaignRequest, PresetTopic } from "./types";
-import { Sparkles, CheckCircle2, AlertTriangle, ShieldCheck } from "lucide-react";
+import { SafetyCampaign, CreateCampaignRequest, PresetTopic, StoryboardScene } from "./types";
+import { generateSceneArtworkSVG } from "./utils/posterSvg";
+import { Sparkles } from "lucide-react";
+
+function hydrateCampaignVisuals(camp: SafetyCampaign): SafetyCampaign {
+  const updatedStoryboard = (camp.storyboard || []).map((scene, idx) => {
+    const role: "setup" | "hazard" | "control" =
+      idx === 0 ? "setup" : idx === 1 ? "hazard" : "control";
+    return {
+      ...scene,
+      imageUrl:
+        scene.imageUrl ||
+        generateSceneArtworkSVG(
+          scene.prompt || scene.visualDescription || camp.topic,
+          "16:9",
+          idx + 1,
+          scene.caption || `Scene ${idx + 1}`,
+          role
+        ),
+    };
+  });
+
+  const s1Prompt =
+    camp.visual_storyboard?.scene_1 ||
+    updatedStoryboard[0]?.prompt ||
+    `Pre-task baseline inspection for ${camp.topic}`;
+  const s2Prompt =
+    camp.visual_storyboard?.scene_2 ||
+    updatedStoryboard[1]?.prompt ||
+    `Critical hazard recognition threshold for ${camp.topic}`;
+  const s3Prompt =
+    camp.visual_storyboard?.scene_3 ||
+    updatedStoryboard[2]?.prompt ||
+    `Verified safety control and zero-energy confirmation for ${camp.topic}`;
+
+  const visual_storyboard = {
+    scene_1: s1Prompt,
+    scene_2: s2Prompt,
+    scene_3: s3Prompt,
+    scene_1_image:
+      camp.visual_storyboard?.scene_1_image ||
+      updatedStoryboard[0]?.imageUrl ||
+      generateSceneArtworkSVG(s1Prompt, "16:9", 1, "Baseline & Context", "setup"),
+    scene_2_image:
+      camp.visual_storyboard?.scene_2_image ||
+      updatedStoryboard[1]?.imageUrl ||
+      generateSceneArtworkSVG(s2Prompt, "16:9", 2, "Hazard Threshold", "hazard"),
+    scene_3_image:
+      camp.visual_storyboard?.scene_3_image ||
+      updatedStoryboard[2]?.imageUrl ||
+      generateSceneArtworkSVG(s3Prompt, "16:9", 3, "Verified Control", "control"),
+  };
+
+  return {
+    ...camp,
+    storyboard: updatedStoryboard,
+    visual_storyboard,
+  };
+}
 
 export default function App() {
   const [currentTab, setCurrentTab] = useState<NavTab>("creator");
@@ -24,7 +81,8 @@ export default function App() {
         if (Array.isArray(parsed) && parsed.length > 0) {
           const cleaned = parsed
             .map((item: any) => (item?.campaign ? item.campaign : item))
-            .filter((item: any) => item && typeof item === "object" && item.campaignTitle);
+            .filter((item: any) => item && typeof item === "object" && item.campaignTitle)
+            .map(hydrateCampaignVisuals);
           if (cleaned.length > 0) {
             return cleaned;
           }
@@ -33,7 +91,7 @@ export default function App() {
     } catch (e) {
       console.warn("Could not load from localStorage", e);
     }
-    return PRESET_CAMPAIGNS;
+    return PRESET_CAMPAIGNS.map(hydrateCampaignVisuals);
   });
 
   const [activeCampaign, setActiveCampaign] = useState<SafetyCampaign>(
@@ -73,11 +131,13 @@ export default function App() {
       }
 
       const data = await res.json();
-      const campaign: SafetyCampaign = data.campaign || data;
+      const rawCampaign: SafetyCampaign = data.campaign || data;
 
-      if (!campaign || !campaign.narrative) {
+      if (!rawCampaign || !rawCampaign.narrative) {
         throw new Error("Invalid campaign response structure");
       }
+
+      const campaign = hydrateCampaignVisuals(rawCampaign);
 
       // Save to campaign list
       setSavedCampaigns((prev) => [campaign, ...prev.filter((c) => c.id !== campaign.id)]);
@@ -94,7 +154,7 @@ export default function App() {
       showToast("⚠️ Fallback campaign blueprint loaded.");
       // Fallback
       if (PRESET_CAMPAIGNS[0]) {
-        setActiveCampaign(PRESET_CAMPAIGNS[0]);
+        setActiveCampaign(hydrateCampaignVisuals(PRESET_CAMPAIGNS[0]));
         setCurrentTab("studio");
       }
     } finally {
@@ -109,7 +169,7 @@ export default function App() {
   };
 
   const handleSelectCampaignFromLibrary = (campaign: SafetyCampaign) => {
-    setActiveCampaign(campaign);
+    setActiveCampaign(hydrateCampaignVisuals(campaign));
     setCurrentTab("studio");
   };
 
@@ -132,13 +192,35 @@ export default function App() {
       const updatedStoryboard = prev.storyboard.map((s) =>
         s.sceneNumber === sceneNumber ? { ...s, imageUrl } : s
       );
-      const updatedCampaign = { ...prev, storyboard: updatedStoryboard };
+      const updatedVisualStoryboard = prev.visual_storyboard
+        ? {
+            ...prev.visual_storyboard,
+            ...(sceneNumber === 1 ? { scene_1_image: imageUrl } : {}),
+            ...(sceneNumber === 2 ? { scene_2_image: imageUrl } : {}),
+            ...(sceneNumber === 3 ? { scene_3_image: imageUrl } : {}),
+          }
+        : undefined;
+      const updatedCampaign = {
+        ...prev,
+        storyboard: updatedStoryboard,
+        visual_storyboard: updatedVisualStoryboard,
+      };
       setSavedCampaigns((all) =>
         all.map((c) => (c.id === updatedCampaign.id ? updatedCampaign : c))
       );
       return updatedCampaign;
     });
     showToast(`Scene #${sceneNumber} visual updated.`);
+  };
+
+  const handleUpdateStoryboard = (scenes: StoryboardScene[]) => {
+    setActiveCampaign((prev) => {
+      const updatedCampaign = { ...prev, storyboard: scenes };
+      setSavedCampaigns((all) =>
+        all.map((c) => (c.id === updatedCampaign.id ? updatedCampaign : c))
+      );
+      return updatedCampaign;
+    });
   };
 
   return (
@@ -149,6 +231,7 @@ export default function App() {
         onSelectTab={setCurrentTab}
         hasActiveCampaign={Boolean(activeCampaign)}
         activeCampaignTitle={activeCampaign?.campaignTitle}
+        onExportAll={() => handleOpenExporter(activeCampaign)}
       />
 
       {/* Main Content Body */}
@@ -180,6 +263,7 @@ export default function App() {
             campaign={activeCampaign}
             onOpenExporter={() => handleOpenExporter(activeCampaign)}
             onUpdateSceneImage={handleUpdateSceneImage}
+            onUpdateStoryboard={handleUpdateStoryboard}
           />
         )}
       </main>
