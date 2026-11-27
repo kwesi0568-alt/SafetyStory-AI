@@ -17,7 +17,9 @@ crew-ready safety campaign in minutes — story, toolbox talk, poster, quiz,
 and supervisor briefing.
 
 **Live Demo:** https://safetystory-ai-256518478403.europe-west2.run.app/
+
 **Built by:** Gabriel Atta - Safety Officer | NEBOSH IGC | OSHA 30-Hour (IASP) | 4+ Years High-Rise Construction
+
 **Used on:** Live high-rise construction site in Dubai for daily safety training
 
 ### Try it in 60 seconds
