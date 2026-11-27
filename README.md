@@ -6,7 +6,50 @@ AI-powered workplace safety storytelling and 360-degree HSE creative campaign pl
 
 ![SafetyStory AI Preview](/src/assets/images/safetystory_hero_preview_1787942377780.jpg)
 
----
+# SafetyStory AI 🦺
+
+> **One Safety Idea. An Entire Creative Campaign.**
+
+Built by a Safety Officer for frontline teams.
+
+SafetyStory AI turns one hazard, near-miss, or safety rule into a complete,
+crew-ready safety campaign in minutes — story, toolbox talk, poster, quiz,
+and supervisor briefing.
+
+**Live Demo:** [Add your Vercel / Netlify link here]
+**Built by:** Gabriel Atta — Safety Officer | NEBOSH IGC | OSHA 30-Hour (IASP) | 4+ Years High-Rise Construction
+**Used on:** Live high-rise construction site in Dubai for daily safety training
+
+### Try it in 60 seconds
+
+1. Enter a hazard: *"Worker on 12th floor edge without tie-off, tower crane lifting overhead"*
+2. Click Generate Campaign
+3. Get: 10-step safety story + 4-minute toolbox talk + poster + quiz + branching simulator
+
+### What it generates
+
+- **10-Step Narrative Story:** Real characters, real dilemma, real consequence
+- **4-Minute Toolbox Talk:** Hook + 3 discussion questions + 4-point checklist + crew pledge
+- **5-Scene Storyboard:** Camera angles, dialogue, and image prompts
+- **Interactive Decision Simulator:** Choose a path, see risk score change live
+- **Safety Poster Studio:** Print-ready poster with headline + call-to-action
+- **Quiz + Executive Brief:** Check understanding, export HTML/PDF/JSON
+
+### Why I built it
+
+Toolbox talks were dry. Workers tuned out. Posters were ignored.
+
+Stories stick. A worker remembers a story about a mate who almost fell
+far longer than he remembers a slide that says "100% tie-off required."
+
+I built SafetyStory AI to make safety training human, fast, and usable
+on site — not just compliant on paper.
+
+> ⚠️ **Safety Note:** AI-generated content must always be reviewed by a
+> competent safety professional before use on site. This tool supports
+> training — it does not replace risk assessment, supervision, or legal
+> compliance.
+
 
 ## 1. 📌 Problem Statement
 
