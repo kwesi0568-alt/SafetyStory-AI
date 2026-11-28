@@ -10,66 +10,12 @@ import { StudioView } from "./components/StudioView";
 import { IdeaVault } from "./components/IdeaVault";
 import { LibraryView } from "./components/LibraryView";
 import { CampaignExporter } from "./components/CampaignExporter";
+import { GoogleDriveModal } from "./components/GoogleDriveModal";
+import { subscribeToAuth } from "./services/firebaseAuth";
 import { PRESET_CAMPAIGNS } from "./data/presets";
 import { SafetyCampaign, CreateCampaignRequest, PresetTopic, StoryboardScene } from "./types";
-import { generateSceneArtworkSVG } from "./utils/posterSvg";
+import { hydrateCampaign } from "./utils/campaignHydrator";
 import { Sparkles } from "lucide-react";
-
-function hydrateCampaignVisuals(camp: SafetyCampaign): SafetyCampaign {
-  const updatedStoryboard = (camp.storyboard || []).map((scene, idx) => {
-    const role: "setup" | "hazard" | "control" =
-      idx === 0 ? "setup" : idx === 1 ? "hazard" : "control";
-    return {
-      ...scene,
-      imageUrl:
-        scene.imageUrl ||
-        generateSceneArtworkSVG(
-          scene.prompt || scene.visualDescription || camp.topic,
-          "16:9",
-          idx + 1,
-          scene.caption || `Scene ${idx + 1}`,
-          role
-        ),
-    };
-  });
-
-  const s1Prompt =
-    camp.visual_storyboard?.scene_1 ||
-    updatedStoryboard[0]?.prompt ||
-    `Pre-task baseline inspection for ${camp.topic}`;
-  const s2Prompt =
-    camp.visual_storyboard?.scene_2 ||
-    updatedStoryboard[1]?.prompt ||
-    `Critical hazard recognition threshold for ${camp.topic}`;
-  const s3Prompt =
-    camp.visual_storyboard?.scene_3 ||
-    updatedStoryboard[2]?.prompt ||
-    `Verified safety control and zero-energy confirmation for ${camp.topic}`;
-
-  const visual_storyboard = {
-    scene_1: s1Prompt,
-    scene_2: s2Prompt,
-    scene_3: s3Prompt,
-    scene_1_image:
-      camp.visual_storyboard?.scene_1_image ||
-      updatedStoryboard[0]?.imageUrl ||
-      generateSceneArtworkSVG(s1Prompt, "16:9", 1, "Baseline & Context", "setup"),
-    scene_2_image:
-      camp.visual_storyboard?.scene_2_image ||
-      updatedStoryboard[1]?.imageUrl ||
-      generateSceneArtworkSVG(s2Prompt, "16:9", 2, "Hazard Threshold", "hazard"),
-    scene_3_image:
-      camp.visual_storyboard?.scene_3_image ||
-      updatedStoryboard[2]?.imageUrl ||
-      generateSceneArtworkSVG(s3Prompt, "16:9", 3, "Verified Control", "control"),
-  };
-
-  return {
-    ...camp,
-    storyboard: updatedStoryboard,
-    visual_storyboard,
-  };
-}
 
 export default function App() {
   const [currentTab, setCurrentTab] = useState<NavTab>("creator");
@@ -81,8 +27,8 @@ export default function App() {
         if (Array.isArray(parsed) && parsed.length > 0) {
           const cleaned = parsed
             .map((item: any) => (item?.campaign ? item.campaign : item))
-            .filter((item: any) => item && typeof item === "object" && item.campaignTitle)
-            .map(hydrateCampaignVisuals);
+            .filter((item: any) => item && typeof item === "object" && (item.campaignTitle || item.topic))
+            .map(hydrateCampaign);
           if (cleaned.length > 0) {
             return cleaned;
           }
@@ -91,18 +37,29 @@ export default function App() {
     } catch (e) {
       console.warn("Could not load from localStorage", e);
     }
-    return PRESET_CAMPAIGNS.map(hydrateCampaignVisuals);
+    return PRESET_CAMPAIGNS.map(hydrateCampaign);
   });
 
   const [activeCampaign, setActiveCampaign] = useState<SafetyCampaign>(
-    () => savedCampaigns[0] || PRESET_CAMPAIGNS[0]
+    () => savedCampaigns[0] || hydrateCampaign(PRESET_CAMPAIGNS[0])
   );
   const [isGenerating, setIsGenerating] = useState(false);
   const [exporterOpen, setExporterOpen] = useState(false);
   const [exportingCampaign, setExportingCampaign] = useState<SafetyCampaign | null>(null);
+  const [driveModalOpen, setDriveModalOpen] = useState(false);
+  const [isDriveConnected, setIsDriveConnected] = useState(false);
+  const [driveUserEmail, setDriveUserEmail] = useState<string | null>(null);
   const [prefilledIdea, setPrefilledIdea] = useState<string>("");
   const [prefilledIndustry, setPrefilledIndustry] = useState<string>("");
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    const unsubscribe = subscribeToAuth((user) => {
+      setIsDriveConnected(Boolean(user));
+      setDriveUserEmail(user?.email || null);
+    });
+    return () => unsubscribe();
+  }, []);
 
   useEffect(() => {
     try {
@@ -133,11 +90,11 @@ export default function App() {
       const data = await res.json();
       const rawCampaign: SafetyCampaign = data.campaign || data;
 
-      if (!rawCampaign || !rawCampaign.narrative) {
+      if (!rawCampaign || (!rawCampaign.narrative && !rawCampaign.campaignTitle && !rawCampaign.topic)) {
         throw new Error("Invalid campaign response structure");
       }
 
-      const campaign = hydrateCampaignVisuals(rawCampaign);
+      const campaign = hydrateCampaign(rawCampaign);
 
       // Save to campaign list
       setSavedCampaigns((prev) => [campaign, ...prev.filter((c) => c.id !== campaign.id)]);
@@ -154,7 +111,7 @@ export default function App() {
       showToast("⚠️ Fallback campaign blueprint loaded.");
       // Fallback
       if (PRESET_CAMPAIGNS[0]) {
-        setActiveCampaign(hydrateCampaignVisuals(PRESET_CAMPAIGNS[0]));
+        setActiveCampaign(hydrateCampaign(PRESET_CAMPAIGNS[0]));
         setCurrentTab("studio");
       }
     } finally {
@@ -169,7 +126,7 @@ export default function App() {
   };
 
   const handleSelectCampaignFromLibrary = (campaign: SafetyCampaign) => {
-    setActiveCampaign(hydrateCampaignVisuals(campaign));
+    setActiveCampaign(hydrateCampaign(campaign));
     setCurrentTab("studio");
   };
 
@@ -232,6 +189,9 @@ export default function App() {
         hasActiveCampaign={Boolean(activeCampaign)}
         activeCampaignTitle={activeCampaign?.campaignTitle}
         onExportAll={() => handleOpenExporter(activeCampaign)}
+        onOpenGoogleDrive={() => setDriveModalOpen(true)}
+        isDriveConnected={isDriveConnected}
+        driveUserEmail={driveUserEmail}
       />
 
       {/* Main Content Body */}
@@ -255,6 +215,7 @@ export default function App() {
             onSelectCampaign={handleSelectCampaignFromLibrary}
             onDeleteCampaign={handleDeleteCampaign}
             onExportCampaign={(camp) => handleOpenExporter(camp)}
+            onOpenGoogleDrive={() => setDriveModalOpen(true)}
           />
         )}
 
@@ -262,6 +223,7 @@ export default function App() {
           <StudioView
             campaign={activeCampaign}
             onOpenExporter={() => handleOpenExporter(activeCampaign)}
+            onOpenGoogleDrive={() => setDriveModalOpen(true)}
             onUpdateSceneImage={handleUpdateSceneImage}
             onUpdateStoryboard={handleUpdateStoryboard}
           />
@@ -273,6 +235,21 @@ export default function App() {
         campaign={exportingCampaign}
         isOpen={exporterOpen}
         onClose={() => setExporterOpen(false)}
+        onOpenGoogleDrive={() => setDriveModalOpen(true)}
+      />
+
+      {/* Google Drive Workspace Modal */}
+      <GoogleDriveModal
+        isOpen={driveModalOpen}
+        onClose={() => setDriveModalOpen(false)}
+        activeCampaign={activeCampaign}
+        onImportCampaign={(camp) => {
+          const hydrated = hydrateCampaign(camp);
+          setSavedCampaigns((prev) => [hydrated, ...prev.filter((c) => c.id !== hydrated.id)]);
+          setActiveCampaign(hydrated);
+          setCurrentTab("studio");
+        }}
+        onShowToast={showToast}
       />
 
       {/* Toast Notification */}

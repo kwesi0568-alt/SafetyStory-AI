@@ -36,17 +36,36 @@ function getGeminiClient(): GoogleGenAI | null {
   });
 }
 
-// Multi-model resilience helper: handles 503s (high demand) and 429s by cascading models
-async function generateWithModelCascade(ai: GoogleGenAI, requestConfig: any) {
-  const candidateModels = ["gemini-3-flash-preview", "gemini-3.1-pro-preview", "gemini-3.1-flash-lite-preview"];
+function cleanServerText(value: unknown, fallbackStr: string): string {
+  if (typeof value !== "string") return fallbackStr;
+  const trimmed = value.trim();
+  if (
+    !trimmed ||
+    trimmed.toLowerCase() === "undefined" ||
+    trimmed.toLowerCase() === "null" ||
+    trimmed.toLowerCase() === "n/a"
+  ) {
+    return fallbackStr;
+  }
+  return trimmed;
+}
+
+// Multi-model resilience helper: handles 503s, 429s, and hangs with per-model timeouts
+async function generateWithModelCascade(ai: GoogleGenAI, requestConfig: any, timeoutMs: number = 22000) {
+  const candidateModels = ["gemini-3.8-flash", "gemini-flash-latest", "gemini-3.1-flash-lite", "gemini-3-flash-preview"];
   let lastError: any = null;
 
   for (const modelName of candidateModels) {
     try {
-      const response = await ai.models.generateContent({
-        ...requestConfig,
-        model: modelName,
-      });
+      const response = (await Promise.race([
+        ai.models.generateContent({
+          ...requestConfig,
+          model: modelName,
+        }),
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error(`Timeout after ${timeoutMs}ms on ${modelName}`)), timeoutMs)
+        ),
+      ])) as any;
       if (response && response.text) {
         return response;
       }
@@ -104,11 +123,12 @@ function generateFallbackConcepts(topic: string, industry: string, audience: str
 }
 
 // Dynamic fallback campaign generation when API is offline or during demand spikes
-function generateFallbackCampaign(topic: string, industry: string, audience: string, archetype: string, concept?: any) {
+function generateFallbackCampaign(topic: string, industry: string, audience: string, archetype: string, concept?: any, keyRules?: string) {
   const cleanTopic = topic.trim() || "Critical Hazard Identification & Zero Compromise";
   const ind = industry || "Industrial Operations";
   const aud = audience || "Frontline Field Crew & Operators";
   const arch = archetype || "Cinematic";
+  const cleanRules = keyRules && keyRules.trim() ? keyRules.trim() : "";
 
   const titlePrefix = concept?.title || `Operation Vigilance: ${cleanTopic.split(" ").slice(0, 4).join(" ")}`;
 
@@ -129,8 +149,10 @@ function generateFallbackCampaign(topic: string, industry: string, audience: str
     archetype: arch,
     campaignTitle: titlePrefix,
     slogan: `Precision in Every Step. Home Safe Every Shift.`,
-    emotionalHook: `A single shortcut takes seconds; living with the consequence lasts a lifetime. Safety is our non-negotiable standard for ${cleanTopic}.`,
-    coreRuleSummary: `Always conduct pre-task hazard assessments, verify mechanical interlocks, maintain 100% adherence to standard operating procedures, and execute stop-work authority whenever risk arises.`,
+    emotionalHook: concept?.hook
+      ? `${concept.hook} Every safety check protects the people waiting for you at home regarding ${cleanTopic}.`
+      : `A single shortcut takes seconds; living with the consequence lasts a lifetime. Safety is our non-negotiable standard for ${cleanTopic}.`,
+    coreRuleSummary: cleanRules || `Always conduct pre-task hazard assessments, verify mechanical interlocks, maintain 100% adherence to standard operating procedures, and execute stop-work authority whenever risk arises.`,
     impactMetrics: {
       memorabilityScore: 96,
       emotionalResonance: 94,
@@ -533,7 +555,7 @@ app.post("/api/generate-campaign", async (req, res) => {
       return res.status(400).json({ error: "Topic is required" });
     }
 
-    const fallback = generateFallbackCampaign(topic, industry, audience, archetype, selectedConcept);
+    const fallback = generateFallbackCampaign(topic, industry, audience, archetype, selectedConcept, keyRules);
     const ai = getGeminiClient();
 
     if (!ai) {
@@ -548,7 +570,8 @@ You MUST produce:
 2. Clear, practical, and actionable life-saving safety takeaways.
 3. Engaging multi-format learning and communication assets.
 4. An interactive branching scenario that tests real-world hazard decisions.
-5. High-retention toolbox talk and supervisory leadership guides.`;
+5. High-retention toolbox talk and supervisory leadership guides.
+6. Every JSON property—especially campaignTitle, slogan, emotionalHook, and coreRuleSummary—must contain rich, meaningful text. Never output "undefined", "null", or empty strings.`;
 
     const userPrompt = `Create a complete creative safety campaign for:
 - Topic / Safety Scenario: "${topic}"
@@ -559,8 +582,13 @@ You MUST produce:
 - Tone Modifiers: "${toneModifiers || "Emotionally grounded, visceral sensory details, actionable safety takeaway"}"
 ${selectedConcept ? `- Selected Creative Pitch: ${JSON.stringify(selectedConcept)}` : ""}
 
-DELIVERABLES:
-1. Campaign Identity (title, slogan, emotional hook, core rule summary, impact metrics).
+DELIVERABLES (all fields required):
+1. Campaign Identity:
+   - campaignTitle: compelling title
+   - slogan: memorable short safety slogan
+   - emotionalHook: 1-2 gripping sentences conveying human stakes and cognitive retention rationale
+   - coreRuleSummary: clear, numbered or actionable Core Life-Saving Rule summary
+   - impactMetrics: numeric scores 1-100
 2. Complete 10-Step Narrative Arc (title, character, setting, hook, initialSituation, conflictOrRisk, criticalDecision, consequence, interventionOrResolution, keyLesson, callToAction, incitingIncident, conflict, turningPoint, resolution, lessonTakeaway).
 3. 5-Scene Storyboard with visual descriptions, camera directions, dialogue, image prompts, and video prompts.
 4. Visual Storyboard Object ("visual_storyboard"): Exactly 3 key image prompts:
@@ -568,7 +596,7 @@ DELIVERABLES:
    - scene_2: Detailed image prompt for Hazard/Risk State (hazard condition, physical risk state)
    - scene_3: Detailed image prompt for Corrective Control (verified life-saving control applied)
 5. Video Prompt Object ("video_prompt"): workflow, worker_action, camera_movement, visual_controls.
-6. Supervisor Toolbox Talk (opening hook, 3 discussion points, 4 checklist items, crew pledge).
+6. Supervisor Toolbox Talk (durationMinutes, openingHook, 3 discussionPoints, 4 handsOnChecklist items, crewPledge).
 7. Interactive Decision Scenario with 2 branching choices, consequences, risk deltas, and explanations.
 8. Multimedia Suite (60s Film Script, Spatial Audio Drama, Poster Concept, Multi-Platform Social engine).
 9. Knowledge Quiz (2-3 questions with safety rationales).`;
@@ -582,13 +610,35 @@ DELIVERABLES:
           responseMimeType: "application/json",
           responseSchema: {
             type: Type.OBJECT,
+            required: [
+              "campaignTitle",
+              "slogan",
+              "emotionalHook",
+              "coreRuleSummary",
+              "impactMetrics",
+              "visual_storyboard",
+              "video_prompt",
+              "narrative",
+              "storyboard",
+              "toolboxTalk",
+              "interactiveScenario",
+              "multimediaConcepts",
+              "knowledgeQuiz",
+            ],
             properties: {
-              campaignTitle: { type: Type.STRING },
-              slogan: { type: Type.STRING },
-              emotionalHook: { type: Type.STRING },
-              coreRuleSummary: { type: Type.STRING },
+              campaignTitle: { type: Type.STRING, description: "Compelling campaign title" },
+              slogan: { type: Type.STRING, description: "Short memorable safety slogan" },
+              emotionalHook: {
+                type: Type.STRING,
+                description: "Compelling 1-2 sentence emotional hook explaining the human stakes and why this safety rule matters",
+              },
+              coreRuleSummary: {
+                type: Type.STRING,
+                description: "Clear, actionable Core Life-Saving Rule summary with concrete verification steps",
+              },
               impactMetrics: {
                 type: Type.OBJECT,
+                required: ["memorabilityScore", "emotionalResonance", "clarityScore", "actionableImpact"],
                 properties: {
                   memorabilityScore: { type: Type.NUMBER },
                   emotionalResonance: { type: Type.NUMBER },
@@ -607,6 +657,7 @@ DELIVERABLES:
               },
               video_prompt: {
                 type: Type.OBJECT,
+                required: ["workflow", "worker_action", "camera_movement", "visual_controls"],
                 properties: {
                   workflow: { type: Type.STRING },
                   worker_action: { type: Type.STRING },
@@ -616,6 +667,19 @@ DELIVERABLES:
               },
               narrative: {
                 type: Type.OBJECT,
+                required: [
+                  "title",
+                  "character",
+                  "setting",
+                  "hook",
+                  "initialSituation",
+                  "conflictOrRisk",
+                  "criticalDecision",
+                  "consequence",
+                  "interventionOrResolution",
+                  "keyLesson",
+                  "callToAction",
+                ],
                 properties: {
                   title: { type: Type.STRING },
                   character: { type: Type.STRING },
@@ -893,13 +957,147 @@ DELIVERABLES:
       }
     }
 
-    // Ensure all critical top-level structures exist
-    if (!responseData.narrative) responseData.narrative = fallback.narrative;
-    if (!responseData.storyboard || !Array.isArray(responseData.storyboard)) responseData.storyboard = fallback.storyboard;
-    if (!responseData.toolboxTalk) responseData.toolboxTalk = fallback.toolboxTalk;
-    if (!responseData.interactiveScenario) responseData.interactiveScenario = fallback.interactiveScenario;
-    if (!responseData.multimediaConcepts) responseData.multimediaConcepts = fallback.multimediaConcepts;
-    if (!responseData.knowledgeQuiz) responseData.knowledgeQuiz = fallback.knowledgeQuiz;
+    const rawN = responseData.narrative || {};
+    const resolvedEmotionalHook = cleanServerText(
+      responseData.emotionalHook ||
+        responseData.emotional_hook ||
+        rawN.emotional_hook ||
+        rawN.emotionalHook ||
+        rawN.hook,
+      fallback.emotionalHook
+    );
+    const resolvedCoreRule = cleanServerText(
+      responseData.coreRuleSummary ||
+        responseData.core_rule_summary ||
+        responseData.coreRule ||
+        responseData.core_rule ||
+        responseData.coreLifeSavingRule ||
+        rawN.keyLesson ||
+        rawN.lessonTakeaway,
+      fallback.coreRuleSummary
+    );
+    const resolvedSlogan = cleanServerText(responseData.slogan, fallback.slogan);
+    const resolvedTitle = cleanServerText(
+      responseData.campaignTitle || responseData.title || rawN.title,
+      fallback.campaignTitle
+    );
+
+    responseData.campaignTitle = resolvedTitle;
+    responseData.slogan = resolvedSlogan;
+    responseData.emotionalHook = resolvedEmotionalHook;
+    responseData.coreRuleSummary = resolvedCoreRule;
+    responseData.impactMetrics = {
+      memorabilityScore: Number(responseData.impactMetrics?.memorabilityScore) || fallback.impactMetrics.memorabilityScore,
+      emotionalResonance: Number(responseData.impactMetrics?.emotionalResonance) || fallback.impactMetrics.emotionalResonance,
+      clarityScore: Number(responseData.impactMetrics?.clarityScore) || fallback.impactMetrics.clarityScore,
+      actionableImpact: Number(responseData.impactMetrics?.actionableImpact) || fallback.impactMetrics.actionableImpact,
+    };
+
+    responseData.narrative = {
+      title: cleanServerText(rawN.title, resolvedTitle),
+      character: cleanServerText(rawN.character, fallback.narrative.character),
+      setting: cleanServerText(rawN.setting, fallback.narrative.setting),
+      hook: cleanServerText(rawN.hook, resolvedEmotionalHook),
+      initialSituation: cleanServerText(rawN.initialSituation || rawN.incitingIncident, fallback.narrative.initialSituation),
+      conflictOrRisk: cleanServerText(rawN.conflictOrRisk || rawN.conflict, fallback.narrative.conflictOrRisk),
+      criticalDecision: cleanServerText(rawN.criticalDecision || rawN.turningPoint, fallback.narrative.criticalDecision),
+      consequence: cleanServerText(rawN.consequence, fallback.narrative.consequence),
+      interventionOrResolution: cleanServerText(
+        rawN.interventionOrResolution || rawN.resolution,
+        fallback.narrative.interventionOrResolution
+      ),
+      keyLesson: cleanServerText(rawN.keyLesson || rawN.lessonTakeaway, resolvedCoreRule),
+      callToAction: cleanServerText(rawN.callToAction, fallback.narrative.callToAction),
+      incitingIncident: cleanServerText(rawN.incitingIncident || rawN.initialSituation, fallback.narrative.incitingIncident),
+      conflict: cleanServerText(rawN.conflict || rawN.conflictOrRisk, fallback.narrative.conflict),
+      turningPoint: cleanServerText(rawN.turningPoint || rawN.criticalDecision, fallback.narrative.turningPoint),
+      resolution: cleanServerText(rawN.resolution || rawN.interventionOrResolution, fallback.narrative.resolution),
+      lessonTakeaway: cleanServerText(rawN.lessonTakeaway || rawN.keyLesson, resolvedCoreRule),
+    };
+
+    if (!Array.isArray(responseData.storyboard) || responseData.storyboard.length === 0) {
+      responseData.storyboard = fallback.storyboard;
+    } else {
+      responseData.storyboard = responseData.storyboard.map((sc: any, idx: number) => {
+        const fbScene = fallback.storyboard[idx] || fallback.storyboard[0];
+        const num = sc?.sceneNumber || idx + 1;
+        const promptText = cleanServerText(sc?.prompt || sc?.visualDescription, fbScene.prompt);
+        return {
+          ...fbScene,
+          ...sc,
+          sceneNumber: num,
+          caption: cleanServerText(sc?.caption, fbScene.caption),
+          visualDescription: cleanServerText(sc?.visualDescription, promptText),
+          dialogue: cleanServerText(sc?.dialogue, fbScene.dialogue),
+          cameraAngle: cleanServerText(sc?.cameraAngle, fbScene.cameraAngle),
+          prompt: promptText,
+          imageUrl: sc?.imageUrl || generateSafetyArtworkSVG(promptText, "16:9"),
+          videoPrompt: cleanServerText(sc?.videoPrompt, fbScene.videoPrompt),
+        };
+      });
+    }
+
+    const rawToolbox = responseData.toolboxTalk || {};
+    responseData.toolboxTalk = {
+      durationMinutes: Number(rawToolbox.durationMinutes) || fallback.toolboxTalk.durationMinutes,
+      openingHook: cleanServerText(rawToolbox.openingHook, fallback.toolboxTalk.openingHook),
+      discussionPoints:
+        Array.isArray(rawToolbox.discussionPoints) && rawToolbox.discussionPoints.length > 0
+          ? rawToolbox.discussionPoints.map((p: any, i: number) =>
+              cleanServerText(p, fallback.toolboxTalk.discussionPoints[i] || fallback.toolboxTalk.discussionPoints[0])
+            )
+          : fallback.toolboxTalk.discussionPoints,
+      handsOnChecklist:
+        Array.isArray(rawToolbox.handsOnChecklist) && rawToolbox.handsOnChecklist.length > 0
+          ? rawToolbox.handsOnChecklist.map((c: any, i: number) =>
+              cleanServerText(c, fallback.toolboxTalk.handsOnChecklist[i] || fallback.toolboxTalk.handsOnChecklist[0])
+            )
+          : fallback.toolboxTalk.handsOnChecklist,
+      crewPledge: cleanServerText(rawToolbox.crewPledge, fallback.toolboxTalk.crewPledge),
+    };
+
+    if (
+      !responseData.interactiveScenario ||
+      !Array.isArray(responseData.interactiveScenario.steps) ||
+      responseData.interactiveScenario.steps.length === 0
+    ) {
+      responseData.interactiveScenario = fallback.interactiveScenario;
+    }
+
+    if (!responseData.multimediaConcepts) {
+      responseData.multimediaConcepts = fallback.multimediaConcepts;
+    } else {
+      responseData.multimediaConcepts = {
+        videoScript: responseData.multimediaConcepts.videoScript || fallback.multimediaConcepts.videoScript,
+        audioDrama: responseData.multimediaConcepts.audioDrama || fallback.multimediaConcepts.audioDrama,
+        posterConcept: {
+          headline: cleanServerText(
+            responseData.multimediaConcepts.posterConcept?.headline,
+            fallback.multimediaConcepts.posterConcept.headline
+          ),
+          subheadline: cleanServerText(
+            responseData.multimediaConcepts.posterConcept?.subheadline,
+            resolvedSlogan
+          ),
+          callToAction: cleanServerText(
+            responseData.multimediaConcepts.posterConcept?.callToAction,
+            resolvedCoreRule
+          ),
+          designStyle: cleanServerText(
+            responseData.multimediaConcepts.posterConcept?.designStyle,
+            fallback.multimediaConcepts.posterConcept.designStyle
+          ),
+        },
+        socialMicroContent:
+          responseData.multimediaConcepts.socialMicroContent || fallback.multimediaConcepts.socialMicroContent,
+        socialPlatforms:
+          responseData.multimediaConcepts.socialPlatforms || fallback.multimediaConcepts.socialPlatforms,
+      };
+    }
+
+    if (!Array.isArray(responseData.knowledgeQuiz) || responseData.knowledgeQuiz.length === 0) {
+      responseData.knowledgeQuiz = fallback.knowledgeQuiz;
+    }
 
     responseData.id = "camp_" + Date.now();
     responseData.createdAt = new Date().toISOString();
@@ -922,7 +1120,8 @@ DELIVERABLES:
       req.body.industry || "General",
       req.body.audience || "Crew",
       req.body.archetype || "Cinematic",
-      undefined
+      undefined,
+      req.body.keyRules
     );
     return res.json({
       campaign: fallback,
@@ -1026,82 +1225,108 @@ app.post("/api/generate-image", async (req, res) => {
   try {
     const ai = getGeminiClient();
     if (!ai) {
+      return res.status(503).json({
+        error: "AI image model service is not configured (GEMINI_API_KEY missing).",
+        mode: "offline",
+        success: false,
+        fallbackUrl: defaultFallback,
+      });
+    }
+
+    const result = await attemptGeminiImageGeneration(ai, safePrompt, aspectRatio);
+
+    if (result.imageUrl) {
       return res.json({
-        imageUrl: defaultFallback,
-        mode: "svg_vector",
-        note: "Rendered high-contrast safety vector artwork.",
+        imageUrl: result.imageUrl,
+        mode: "gemini_image",
+        success: true,
       });
     }
 
-    // Try Gemini 2.5 Flash Image generation first, then Imagen 3 if available
-    try {
-      const geminiImgResponse = await ai.models.generateContent({
-        model: "gemini-2.5-flash-image",
-        contents: {
-          parts: [
-            {
-              text: `High quality cinematic photograph, industrial workplace safety: ${safePrompt}`,
-            },
-          ],
-        },
-        config: {
-          imageConfig: {
-            aspectRatio: aspectRatio === "16:9" ? "16:9" : aspectRatio === "9:16" ? "9:16" : "1:1",
-          },
-        },
-      });
-
-      for (const part of geminiImgResponse.candidates?.[0]?.content?.parts || []) {
-        if (part.inlineData) {
-          const imageUrl = `data:${part.inlineData.mimeType || "image/png"};base64,${part.inlineData.data}`;
-          return res.json({ imageUrl, mode: "gemini_image" });
-        }
-      }
-    } catch (geminiImgErr: any) {
-      console.warn("Gemini image generation skipped, trying fallback:", geminiImgErr.message || geminiImgErr);
-    }
-
-    // Try standard Imagen image generation model if available
-    try {
-      if (typeof (ai.models as any).generateImages === "function") {
-        const imgResponse = await (ai.models as any).generateImages({
-          model: "imagen-3.0-generate-002",
-          prompt: `High quality cinematic photograph, industrial workplace safety: ${safePrompt}`,
-          config: {
-            numberOfImages: 1,
-            aspectRatio: aspectRatio === "16:9" ? "16:9" : "1:1",
-          },
-        });
-
-        if (imgResponse.generatedImages && imgResponse.generatedImages[0]?.image?.imageBytes) {
-          const mime = "image/png";
-          const imageUrl = `data:${mime};base64,${imgResponse.generatedImages[0].image.imageBytes}`;
-          return res.json({ imageUrl, mode: "imagen_3" });
-        }
-      }
-    } catch (imagenErr: any) {
-      console.warn("Imagen generation skipped or quota exceeded:", imagenErr.message || imagenErr);
-    }
-
-    // Return the high-res SVG vector illustration fallback with HTTP 200
+    // Return high-contrast compliant production frame asset with clear guidance
     return res.json({
       imageUrl: defaultFallback,
-      mode: "svg_vector",
-      note: "Rendered high-contrast visual storyboard vector.",
+      mode: "production_frame_svg",
+      success: true,
+      isFallback: true,
+      quotaExceeded: result.quotaExceeded,
+      message: result.quotaExceeded
+        ? "Rendered high-contrast compliant production frame asset. Free tier Gemini image generation quota exceeded — select a billing-enabled API key in Settings > Secrets for photorealistic AI diffusion."
+        : "Rendered compliant production frame asset.",
     });
   } catch (error: any) {
     console.error("Error in generate-image:", error);
     return res.json({
       imageUrl: defaultFallback,
-      mode: "svg_vector",
+      mode: "production_frame_svg",
+      success: true,
+      isFallback: true,
+      error: error.message || "Failed to generate image.",
     });
   }
 });
 
-// Endpoint to render all 3 visual storyboard images cleanly referencing JSON keys
+// Helper to attempt Gemini image generation with official SDK models
+async function attemptGeminiImageGeneration(
+  ai: GoogleGenAI,
+  promptStr: string,
+  aspectRatio?: string
+): Promise<{ imageUrl: string | null; quotaExceeded: boolean; errorDetails?: string }> {
+  const candidateModels = ["gemini-3.1-flash-lite-image", "gemini-nano-banana-2.1"];
+  const targetRatio = aspectRatio === "16:9" ? "16:9" : aspectRatio === "9:16" ? "9:16" : "1:1";
+  let quotaExceeded = false;
+  let lastErrorMsg = "";
+
+  for (const modelName of candidateModels) {
+    try {
+      const response = await ai.models.generateContent({
+        model: modelName,
+        contents: {
+          parts: [
+            {
+              text: `High quality cinematic photograph, industrial workplace safety: ${promptStr}`,
+            },
+          ],
+        },
+        config: {
+          imageConfig: {
+            aspectRatio: targetRatio,
+          },
+        },
+      });
+
+      for (const part of response.candidates?.[0]?.content?.parts || []) {
+        if (part.inlineData?.data) {
+          const mime = part.inlineData.mimeType || "image/png";
+          return { imageUrl: `data:${mime};base64,${part.inlineData.data}`, quotaExceeded: false };
+        }
+      }
+    } catch (err: any) {
+      const msg = err?.message || String(err);
+      lastErrorMsg = msg;
+      const isQuota =
+        err?.status === 429 ||
+        msg.includes("429") ||
+        msg.includes("RESOURCE_EXHAUSTED") ||
+        msg.includes("quota");
+
+      if (isQuota) {
+        quotaExceeded = true;
+        console.warn(`[Gemini Image] Model ${modelName} quota limit reached: ${msg.slice(0, 160)}`);
+        break; // Stop cascading on quota to avoid further rate limit hits
+      } else {
+        console.warn(`[Gemini Image] Model ${modelName} returned: ${msg.slice(0, 120)}. Trying next candidate...`);
+      }
+    }
+  }
+
+  return { imageUrl: null, quotaExceeded, errorDetails: lastErrorMsg };
+}
+
+// Endpoint to render visual storyboard images cleanly referencing JSON keys dynamically
 app.post("/api/render-visual-storyboard", async (req, res) => {
   try {
-    const { geminiApiResponse, visual_storyboard, aspectRatio = "16:9" } = req.body;
+    const { geminiApiResponse, visual_storyboard, storyboard, aspectRatio = "16:9" } = req.body;
     let responseData: any = {};
 
     if (geminiApiResponse) {
@@ -1114,51 +1339,63 @@ app.post("/api/render-visual-storyboard", async (req, res) => {
       responseData = { visual_storyboard };
     }
 
-    // Accessing the visual storyboard prompts cleanly:
-    const scene1Prompt = responseData.visual_storyboard?.scene_1 || "Setup panel: Pre-task equipment inspection and baseline conditions";
-    const scene2Prompt = responseData.visual_storyboard?.scene_2 || "Hazard/Risk state: Physical hazard condition recognized at critical decision point";
-    const scene3Prompt = responseData.visual_storyboard?.scene_3 || "Corrective control: Verified life-critical safety lockout and zero-energy confirmed";
+    const ai = getGeminiClient();
+    let anyQuotaExceeded = false;
 
-    const renderSinglePrompt = async (promptText: string) => {
+    const renderSinglePrompt = async (promptText: string): Promise<string> => {
       const fallbackSvg = generateSafetyArtworkSVG(promptText, aspectRatio);
-      const ai = getGeminiClient();
       if (!ai) return fallbackSvg;
+
       try {
-        if (typeof (ai.models as any).generateImages === "function") {
-          const imgResponse = await (ai.models as any).generateImages({
-            model: "imagen-3.0-generate-002",
-            prompt: `High quality cinematic photograph, industrial workplace safety: ${promptText}`,
-            config: {
-              numberOfImages: 1,
-              aspectRatio: aspectRatio === "16:9" ? "16:9" : "1:1",
-            },
-          });
-          if (imgResponse.generatedImages && imgResponse.generatedImages[0]?.image?.imageBytes) {
-            return `data:image/png;base64,${imgResponse.generatedImages[0].image.imageBytes}`;
-          }
+        const result = await attemptGeminiImageGeneration(ai, promptText, aspectRatio);
+        if (result.quotaExceeded) {
+          anyQuotaExceeded = true;
+        }
+        if (result.imageUrl) {
+          return result.imageUrl;
         }
       } catch (e) {
-        // Return fallback SVG
+        // Fall back gracefully to high-contrast SVG
       }
       return fallbackSvg;
     };
 
-    const [scene_1_image, scene_2_image, scene_3_image] = await Promise.all([
-      renderSinglePrompt(scene1Prompt),
-      renderSinglePrompt(scene2Prompt),
-      renderSinglePrompt(scene3Prompt),
-    ]);
+    const outStoryboard: Record<string, string> = {
+      ...(responseData.visual_storyboard || {}),
+    };
+
+    // Collect all scene keys to render dynamically
+    const sceneKeysToRender: { key: string; prompt: string }[] = [];
+    if (Array.isArray(storyboard) && storyboard.length > 0) {
+      storyboard.forEach((s: any, idx: number) => {
+        const num = s.sceneNumber || idx + 1;
+        const key = `scene_${num}`;
+        const p = outStoryboard[key] || s.prompt || s.visualDescription || `Scene ${num} safety directive`;
+        outStoryboard[key] = p;
+        sceneKeysToRender.push({ key, prompt: p });
+      });
+    } else {
+      // Default to scenes present in visual_storyboard or 1, 2, 3
+      const keys = Object.keys(outStoryboard).filter((k) => k.startsWith("scene_") && !k.endsWith("_image"));
+      const finalKeys = keys.length > 0 ? keys : ["scene_1", "scene_2", "scene_3"];
+      finalKeys.forEach((key) => {
+        const p = outStoryboard[key] || `Visual prompt for ${key}`;
+        outStoryboard[key] = p;
+        sceneKeysToRender.push({ key, prompt: p });
+      });
+    }
+
+    await Promise.all(
+      sceneKeysToRender.map(async ({ key, prompt }) => {
+        const img = await renderSinglePrompt(prompt);
+        outStoryboard[`${key}_image`] = img;
+      })
+    );
 
     return res.json({
-      visual_storyboard: {
-        scene_1: scene1Prompt,
-        scene_2: scene2Prompt,
-        scene_3: scene3Prompt,
-        scene_1_image,
-        scene_2_image,
-        scene_3_image,
-      },
+      visual_storyboard: outStoryboard,
       renderedAt: new Date().toISOString(),
+      quotaExceeded: anyQuotaExceeded,
     });
   } catch (error: any) {
     console.error("Error in render-visual-storyboard:", error);

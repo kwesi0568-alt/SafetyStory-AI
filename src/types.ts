@@ -288,6 +288,7 @@ export interface VisualStoryboardPrompts {
   scene_1_image?: string;
   scene_2_image?: string;
   scene_3_image?: string;
+  [key: string]: string | undefined;
 }
 
 export interface VideoPromptDirective {

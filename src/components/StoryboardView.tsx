@@ -44,7 +44,7 @@ export const StoryboardView: React.FC<StoryboardViewProps> = ({
     const s2_img = c.visual_storyboard?.scene_2_image || c.storyboard?.[1]?.imageUrl || generateSceneArtworkSVG(s2, "16:9", 2, "Hazard Threshold", "hazard");
     const s3_img = c.visual_storyboard?.scene_3_image || c.storyboard?.[2]?.imageUrl || generateSceneArtworkSVG(s3, "16:9", 3, "Corrective Control", "control");
 
-    return {
+    const prompts: VisualStoryboardPrompts = {
       scene_1: s1,
       scene_2: s2,
       scene_3: s3,
@@ -52,31 +52,72 @@ export const StoryboardView: React.FC<StoryboardViewProps> = ({
       scene_2_image: s2_img,
       scene_3_image: s3_img,
     };
+
+    // Retain existing visual_storyboard values if present
+    if (c.visual_storyboard) {
+      Object.entries(c.visual_storyboard).forEach(([k, v]) => {
+        if (v) prompts[k] = v;
+      });
+    }
+
+    // Populate dynamic keys for all scenes in storyboard
+    (c.storyboard || []).forEach((s, idx) => {
+      const num = s.sceneNumber || idx + 1;
+      const key = `scene_${num}`;
+      if (!prompts[key]) {
+        prompts[key] = s.prompt || s.visualDescription || `Detailed image prompt for Scene ${num}: ${s.caption}`;
+      }
+      const imgKey = `${key}_image`;
+      if (!prompts[imgKey] && s.imageUrl) {
+        prompts[imgKey] = s.imageUrl;
+      }
+    });
+
+    return prompts;
   };
 
   const getInitialScenes = (c: SafetyCampaign, vPrompts: VisualStoryboardPrompts): StoryboardScene[] => {
-    return (c.storyboard || []).map((s, idx) => {
-      const role: "setup" | "hazard" | "control" = idx === 0 ? "setup" : idx === 1 ? "hazard" : "control";
+    const rawScenes = c.storyboard && c.storyboard.length > 0
+      ? c.storyboard
+      : [
+          { sceneNumber: 1, caption: "Setup & Equipment Baseline", visualDescription: "Baseline work area", prompt: vPrompts.scene_1, action: "Inspecting tools" },
+          { sceneNumber: 2, caption: "Hazard Threshold", visualDescription: "Unsafe act or condition identified", prompt: vPrompts.scene_2, action: "Critical hazard recognized" },
+          { sceneNumber: 3, caption: "Corrective Safety Control", visualDescription: "Life-critical protocol applied", prompt: vPrompts.scene_3, action: "Zero-risk control established" },
+        ];
+
+    return rawScenes.map((s, idx) => {
+      const num = s.sceneNumber || idx + 1;
+      const key = `scene_${num}`;
+      const imgKey = `${key}_image`;
+      const role: "setup" | "hazard" | "control" = num === 1 ? "setup" : num === 2 ? "hazard" : "control";
+      const promptToUse = vPrompts[key] || s.prompt || s.visualDescription || c.topic;
       const defaultImg =
-        idx === 0 ? vPrompts.scene_1_image : idx === 1 ? vPrompts.scene_2_image : idx === 2 ? vPrompts.scene_3_image : undefined;
+        vPrompts[imgKey] ||
+        s.imageUrl ||
+        generateSceneArtworkSVG(promptToUse, "16:9", num, s.caption || `Scene ${num}`, role);
+
       return {
         ...s,
+        sceneNumber: num,
         duration: s.duration || "8s",
         transition: s.transition || (idx === 0 ? "Fade" : "Dissolve"),
         onScreenText: s.onScreenText || s.safetyMessage || "VERIFIED SAFETY PROTOCOL",
-        imageUrl: s.imageUrl || defaultImg || generateSceneArtworkSVG(s.prompt || s.visualDescription || c.topic, "16:9", s.sceneNumber, s.caption, role),
+        prompt: promptToUse,
+        imageUrl: defaultImg,
       };
     });
   };
 
   const [visualStoryboard, setVisualStoryboard] = useState<VisualStoryboardPrompts>(() => getInitialPrompts(campaign));
   const [scenes, setScenes] = useState<StoryboardScene[]>(() => getInitialScenes(campaign, getInitialPrompts(campaign)));
+  const [sceneErrors, setSceneErrors] = useState<Record<string, string>>({});
 
   // Synchronize when campaign changes
   useEffect(() => {
     const vPrompts = getInitialPrompts(campaign);
     setVisualStoryboard(vPrompts);
     setScenes(getInitialScenes(campaign, vPrompts));
+    setSceneErrors({});
   }, [campaign.id, campaign.campaignTitle]);
 
   const [generatingScene, setGeneratingScene] = useState<number | null>(null);
@@ -85,19 +126,38 @@ export const StoryboardView: React.FC<StoryboardViewProps> = ({
   const [fullscreenSceneIndex, setFullscreenSceneIndex] = useState<number | null>(null);
   const [copiedPromptIndex, setCopiedPromptIndex] = useState<string | number | null>(null);
   const [showJsonSchemaModal, setShowJsonSchemaModal] = useState(false);
+  const [quotaNotification, setQuotaNotification] = useState<string | null>(null);
 
   // Exact JavaScript mapping referencing JSON keys:
-  const scene1Prompt = visualStoryboard.scene_1;
-  const scene2Prompt = visualStoryboard.scene_2;
-  const scene3Prompt = visualStoryboard.scene_3;
+  const scene1Prompt = visualStoryboard.scene_1 || "Baseline setup and verified equipment inspection";
+  const scene2Prompt = visualStoryboard.scene_2 || "Hazard threshold and unsafe condition recognized";
+  const scene3Prompt = visualStoryboard.scene_3 || "Corrective control and life-critical lockout established";
 
-  // Render individual scene image referencing exact JSON key with guaranteed visible artwork
-  const handleRenderKeyImage = async (key: "scene_1" | "scene_2" | "scene_3") => {
+  // Render individual scene image referencing exact JSON key dynamically
+  const handleRenderKeyImage = async (key: string, sceneNumberOverride?: number) => {
+    const sceneNumber = sceneNumberOverride || (key.startsWith("scene_") ? parseInt(key.replace("scene_", ""), 10) : 1);
+    const promptToUse =
+      visualStoryboard[key] ||
+      scenes.find((s) => s.sceneNumber === sceneNumber)?.prompt ||
+      `Visual scene directive for ${key}`;
+
+    await handleRenderScene(sceneNumber, key, promptToUse);
+  };
+
+  // Dedicated scene rendering method with accurate error handling and retry support
+  const handleRenderScene = async (sceneNumber: number, key: string, promptText: string) => {
     setGeneratingKey(key);
-    const sceneNumber = key === "scene_1" ? 1 : key === "scene_2" ? 2 : 3;
-    const role: "setup" | "hazard" | "control" = key === "scene_1" ? "setup" : key === "scene_2" ? "hazard" : "control";
-    const promptToUse = visualStoryboard[key] || `Visual scene directive for ${key}`;
-    const fallbackUrl = generateSceneArtworkSVG(promptToUse, "16:9", sceneNumber, key.replace("_", " ").toUpperCase(), role);
+    setGeneratingScene(sceneNumber);
+
+    // Clear previous error for this key
+    setSceneErrors((prev) => {
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+
+    const role: "setup" | "hazard" | "control" = sceneNumber === 1 ? "setup" : sceneNumber === 2 ? "hazard" : "control";
+    const promptToUse = promptText || visualStoryboard[key] || `Visual scene directive for Scene ${sceneNumber}`;
 
     try {
       const res = await fetch("/api/generate-image", {
@@ -111,174 +171,112 @@ export const StoryboardView: React.FC<StoryboardViewProps> = ({
         }),
       });
 
-      let finalImg = fallbackUrl;
-      if (res.ok) {
-        const data = await res.json();
-        if (data.imageUrl) {
-          finalImg = data.imageUrl;
+      const contentType = res.headers.get("content-type");
+      const isJson = contentType && contentType.includes("application/json");
+      const data = isJson ? await res.json() : null;
+
+      if ((res.ok || data?.imageUrl) && data?.imageUrl) {
+        const finalUrl = data.imageUrl;
+        const imgField = `${key}_image`;
+
+        setVisualStoryboard((prev) => ({
+          ...prev,
+          [imgField]: finalUrl,
+        }));
+
+        setScenes((prev) =>
+          prev.map((s) => (s.sceneNumber === sceneNumber ? { ...s, imageUrl: finalUrl, videoStatus: "generated" } : s))
+        );
+
+        if (onUpdateSceneImage) {
+          onUpdateSceneImage(sceneNumber, finalUrl);
         }
-      }
 
-      const imageKey = `${key}_image` as "scene_1_image" | "scene_2_image" | "scene_3_image";
-      setVisualStoryboard((prev) => ({
+        if (data.quotaExceeded) {
+          setQuotaNotification(
+            "Compliant production frame rendered. (Note: Free-tier Gemini AI image diffusion quota exceeded. To enable direct photorealistic AI image generation, select a billing-enabled API key in Settings > Secrets)."
+          );
+        }
+      } else {
+        const errorMsg = data?.error || `Image model unavailable (Status ${res.status}).`;
+        setSceneErrors((prev) => ({ ...prev, [key]: errorMsg }));
+      }
+    } catch (err: any) {
+      console.error(`Direct image render error for ${key}:`, err);
+      setSceneErrors((prev) => ({
         ...prev,
-        [imageKey]: finalImg,
+        [key]: err.message || "Network error while connecting to image service. Click Retry.",
       }));
-
-      setScenes((prev) =>
-        prev.map((s) => (s.sceneNumber === sceneNumber ? { ...s, imageUrl: finalImg } : s))
-      );
-
-      if (onUpdateSceneImage) {
-        onUpdateSceneImage(sceneNumber, finalImg);
-      }
-    } catch (err) {
-      console.warn("Direct key image render fallback to vector:", err);
-      const imageKey = `${key}_image` as "scene_1_image" | "scene_2_image" | "scene_3_image";
-      setVisualStoryboard((prev) => ({ ...prev, [imageKey]: fallbackUrl }));
-      setScenes((prev) =>
-        prev.map((s) => (s.sceneNumber === sceneNumber ? { ...s, imageUrl: fallbackUrl } : s))
-      );
-      if (onUpdateSceneImage) {
-        onUpdateSceneImage(sceneNumber, fallbackUrl);
-      }
     } finally {
       setGeneratingKey(null);
+      setGeneratingScene(null);
     }
   };
 
-  // Batch render all 3 visual storyboard images referencing exact JSON keys
+  // Batch render all visual storyboard images dynamically referencing all JSON keys
   const handleRenderAllVisuals = async () => {
     setIsRenderingAll(true);
-    const fallbackS1 = generateSceneArtworkSVG(scene1Prompt, "16:9", 1, "Baseline Setup", "setup");
-    const fallbackS2 = generateSceneArtworkSVG(scene2Prompt, "16:9", 2, "Hazard Threshold", "hazard");
-    const fallbackS3 = generateSceneArtworkSVG(scene3Prompt, "16:9", 3, "Corrective Control", "control");
+    setSceneErrors({});
 
-    try {
-      const res = await fetch("/api/render-visual-storyboard", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          visual_storyboard: visualStoryboard,
-          aspectRatio: "16:9",
-        }),
-      });
+    for (const scene of scenes) {
+      const num = scene.sceneNumber;
+      const key = `scene_${num}`;
+      const promptToUse =
+        visualStoryboard[key] ||
+        scene.prompt ||
+        scene.visualDescription ||
+        `Visual directive for Scene ${num}`;
 
-      let img1 = fallbackS1;
-      let img2 = fallbackS2;
-      let img3 = fallbackS3;
+      setGeneratingKey(key);
+      try {
+        const res = await fetch("/api/generate-image", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            prompt: promptToUse,
+            aspectRatio: "16:9",
+            sceneKey: key,
+            visual_storyboard: visualStoryboard,
+          }),
+        });
 
-      if (res.ok) {
-        const data = await res.json();
-        if (data.visual_storyboard) {
-          img1 = data.visual_storyboard.scene_1_image || fallbackS1;
-          img2 = data.visual_storyboard.scene_2_image || fallbackS2;
-          img3 = data.visual_storyboard.scene_3_image || fallbackS3;
+        const contentType = res.headers.get("content-type");
+        const data = contentType && contentType.includes("application/json") ? await res.json() : null;
+
+        if ((res.ok || data?.imageUrl) && data?.imageUrl) {
+          const finalUrl = data.imageUrl;
+          const imgField = `${key}_image`;
+          setVisualStoryboard((prev) => ({ ...prev, [imgField]: finalUrl }));
+          setScenes((prev) =>
+            prev.map((s) => (s.sceneNumber === num ? { ...s, imageUrl: finalUrl, videoStatus: "generated" } : s))
+          );
+          if (onUpdateSceneImage) {
+            onUpdateSceneImage(num, finalUrl);
+          }
+          if (data.quotaExceeded) {
+            setQuotaNotification(
+              "Compliant production frame rendered. (Note: Free-tier Gemini AI image diffusion quota exceeded. To enable direct photorealistic AI image generation, select a billing-enabled API key in Settings > Secrets)."
+            );
+          }
+        } else {
+          const errorMsg = data?.error || `Image generation failed for Scene ${num}.`;
+          setSceneErrors((prev) => ({ ...prev, [key]: errorMsg }));
         }
+      } catch (err: any) {
+        setSceneErrors((prev) => ({
+          ...prev,
+          [key]: err.message || `Failed to render Scene ${num}.`,
+        }));
       }
-
-      setVisualStoryboard((prev) => ({
-        ...prev,
-        scene_1_image: img1,
-        scene_2_image: img2,
-        scene_3_image: img3,
-      }));
-
-      setScenes((prev) =>
-        prev.map((s) => {
-          if (s.sceneNumber === 1) return { ...s, imageUrl: img1 };
-          if (s.sceneNumber === 2) return { ...s, imageUrl: img2 };
-          if (s.sceneNumber === 3) return { ...s, imageUrl: img3 };
-          return s;
-        })
-      );
-
-      if (onUpdateSceneImage) {
-        onUpdateSceneImage(1, img1);
-        onUpdateSceneImage(2, img2);
-        onUpdateSceneImage(3, img3);
-      }
-    } catch (err) {
-      console.warn("Batch render visual storyboard client fallback:", err);
-      setVisualStoryboard((prev) => ({
-        ...prev,
-        scene_1_image: fallbackS1,
-        scene_2_image: fallbackS2,
-        scene_3_image: fallbackS3,
-      }));
-      setScenes((prev) =>
-        prev.map((s) => {
-          if (s.sceneNumber === 1) return { ...s, imageUrl: fallbackS1 };
-          if (s.sceneNumber === 2) return { ...s, imageUrl: fallbackS2 };
-          if (s.sceneNumber === 3) return { ...s, imageUrl: fallbackS3 };
-          return s;
-        })
-      );
-      if (onUpdateSceneImage) {
-        onUpdateSceneImage(1, fallbackS1);
-        onUpdateSceneImage(2, fallbackS2);
-        onUpdateSceneImage(3, fallbackS3);
-      }
-    } finally {
-      setIsRenderingAll(false);
     }
+
+    setGeneratingKey(null);
+    setIsRenderingAll(false);
   };
 
   const handleGenerateImage = async (sceneNumber: number, prompt: string) => {
-    setGeneratingScene(sceneNumber);
-    const key = sceneNumber === 1 ? "scene_1" : sceneNumber === 2 ? "scene_2" : sceneNumber === 3 ? "scene_3" : undefined;
-    const role: "setup" | "hazard" | "control" = sceneNumber === 1 ? "setup" : sceneNumber === 2 ? "hazard" : "control";
-    const promptToUse = prompt || visualStoryboard[key as keyof VisualStoryboardPrompts] || `Visual scene directive for Scene ${sceneNumber}`;
-    const fallbackUrl = generateSceneArtworkSVG(promptToUse, "16:9", sceneNumber, `Scene ${sceneNumber}`, role);
-
-    try {
-      const res = await fetch("/api/generate-image", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          prompt: promptToUse,
-          aspectRatio: "16:9",
-          sceneKey: key,
-          visual_storyboard: visualStoryboard,
-        }),
-      });
-
-      let finalUrl = fallbackUrl;
-      if (res.ok) {
-        const contentType = res.headers.get("content-type");
-        if (contentType && contentType.includes("application/json")) {
-          const data = await res.json();
-          if (data.imageUrl) finalUrl = data.imageUrl;
-        }
-      }
-
-      setScenes((prev) =>
-        prev.map((s) => (s.sceneNumber === sceneNumber ? { ...s, imageUrl: finalUrl, videoStatus: "generated" } : s))
-      );
-
-      if (key) {
-        const imgField = `${key}_image` as "scene_1_image" | "scene_2_image" | "scene_3_image";
-        setVisualStoryboard((prev) => ({ ...prev, [imgField]: finalUrl }));
-      }
-
-      if (onUpdateSceneImage) {
-        onUpdateSceneImage(sceneNumber, finalUrl);
-      }
-    } catch (err) {
-      console.warn("Image generation fallback applied:", err);
-      setScenes((prev) =>
-        prev.map((s) => (s.sceneNumber === sceneNumber ? { ...s, imageUrl: fallbackUrl, videoStatus: "generated" } : s))
-      );
-      if (key) {
-        const imgField = `${key}_image` as "scene_1_image" | "scene_2_image" | "scene_3_image";
-        setVisualStoryboard((prev) => ({ ...prev, [imgField]: fallbackUrl }));
-      }
-      if (onUpdateSceneImage) {
-        onUpdateSceneImage(sceneNumber, fallbackUrl);
-      }
-    } finally {
-      setGeneratingScene(null);
-    }
+    const key = `scene_${sceneNumber}`;
+    await handleRenderScene(sceneNumber, key, prompt);
   };
 
   const handleCopyPrompt = (text: string, identifier: string | number) => {
@@ -434,221 +432,259 @@ const scene3Prompt = responseData.visual_storyboard.scene_3;`}</pre>
         </div>
       )}
 
-      {/* Multi-Modal Visual Storyboard: 3 Distinct Panels (Setup, Hazard/Risk State, Corrective Control) */}
+      {/* Multi-Modal Visual Storyboard: Dynamic Scene Progression & Production Frame Asset Rendering */}
       <div className="p-6 sm:p-8 rounded-sm bg-white border border-[#1C1C1C]/10 shadow-sm space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[#1C1C1C]/10 pb-4">
           <div className="space-y-1">
             <div className="flex items-center space-x-2 text-[10px] font-bold uppercase tracking-widest text-[#FF5F1F]">
               <Layers className="w-3.5 h-3.5" />
-              <span>Visual Storyboard &bull; 3-Panel Safety Progression</span>
+              <span>Visual Storyboard &bull; Dynamic Scene Progression</span>
             </div>
             <h3 className="text-xl sm:text-2xl font-serif italic text-[#1C1C1C]">
               Image Rendering via Exact JSON Keys
             </h3>
             <p className="text-xs text-[#1C1C1C]/60 font-serif italic">
-              Direct access mapping to <code className="bg-[#F5F2ED] px-1 py-0.5 rounded font-mono text-[#FF5F1F]">visual_storyboard.scene_1</code>, <code className="bg-[#F5F2ED] px-1 py-0.5 rounded font-mono text-[#FF5F1F]">scene_2</code>, and <code className="bg-[#F5F2ED] px-1 py-0.5 rounded font-mono text-[#FF5F1F]">scene_3</code>.
+              Direct access mapping to{" "}
+              {scenes.map((s, idx) => {
+                const num = s.sceneNumber;
+                const isLast = idx === scenes.length - 1;
+                const isSecondLast = idx === scenes.length - 2;
+                return (
+                  <React.Fragment key={num}>
+                    <code className="bg-[#F5F2ED] px-1 py-0.5 rounded font-mono text-[#FF5F1F] text-xs">
+                      {idx === 0 ? `visual_storyboard.scene_${num}` : `scene_${num}`}
+                    </code>
+                    {isSecondLast ? (scenes.length === 2 ? " and " : ", and ") : !isLast ? ", " : "."}
+                  </React.Fragment>
+                );
+              })}
             </p>
           </div>
 
           <button
             onClick={handleRenderAllVisuals}
-            disabled={isRenderingAll}
+            disabled={isRenderingAll || generatingKey !== null}
             className="flex items-center space-x-2 px-4 py-2.5 rounded-sm bg-[#1C1C1C] hover:bg-[#FF5F1F] text-white text-xs font-bold uppercase tracking-wider shadow-sm transition active:scale-95 cursor-pointer disabled:opacity-50"
           >
             {isRenderingAll ? (
               <>
                 <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#FF5F1F]" />
-                <span>Rendering All 3 Visuals...</span>
+                <span>Rendering All {scenes.length} Visuals...</span>
               </>
             ) : (
               <>
                 <Sparkles className="w-3.5 h-3.5 text-[#FF5F1F]" />
-                <span>Render All 3 Visuals</span>
+                <span>RENDER ALL {scenes.length} VISUALS</span>
               </>
             )}
           </button>
         </div>
 
-        {/* 3 Panels Grid */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* PANEL 1: SETUP */}
-          <div className="bg-[#FDFBF7] rounded-sm border border-[#1C1C1C]/10 p-5 space-y-4 shadow-sm hover:border-[#1C1C1C]/30 transition flex flex-col justify-between">
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="px-2.5 py-1 rounded-sm bg-blue-50 text-blue-800 border border-blue-200 text-[10px] font-bold uppercase tracking-widest">
-                  Panel 1 &bull; Setup
-                </span>
-                <span className="font-mono text-[10px] font-bold text-[#1C1C1C]/60">
-                  visual_storyboard.scene_1
-                </span>
+        {/* Quota Exhaustion Information Banner */}
+        {quotaNotification && (
+          <div className="flex items-start justify-between p-3.5 bg-amber-500/10 border border-amber-500/30 rounded-sm text-xs text-amber-900 animate-in fade-in">
+            <div className="flex items-start space-x-2.5">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <div className="space-y-0.5">
+                <span className="font-bold text-amber-950 block">AI Image Quota Notice</span>
+                <span className="font-serif italic leading-relaxed text-amber-900 block">{quotaNotification}</span>
               </div>
+            </div>
+            <button
+              onClick={() => setQuotaNotification(null)}
+              className="text-amber-700 hover:text-amber-950 font-bold ml-3 text-base leading-none cursor-pointer p-0.5"
+              title="Dismiss Notice"
+            >
+              &times;
+            </button>
+          </div>
+        )}
 
-              {/* Rendered Artwork */}
-              <div className="relative rounded-sm overflow-hidden border border-[#1C1C1C]/15 bg-[#0F172A] aspect-video group">
-                <img
-                  src={visualStoryboard.scene_1_image || generateSceneArtworkSVG(scene1Prompt, "16:9", 1, "Baseline Setup", "setup")}
-                  alt="Scene 1 Setup"
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.02]"
-                  onError={(e) => {
-                    (e.currentTarget as HTMLImageElement).src = generateSceneArtworkSVG(scene1Prompt, "16:9", 1, "Baseline Setup", "setup");
-                  }}
-                />
-                <div className="absolute bottom-2 left-2 px-2 py-0.5 bg-black/85 backdrop-blur-sm rounded text-[9px] font-mono text-emerald-400 font-bold border border-emerald-500/30 shadow-md">
-                  ✓ Rendered Asset
+        {/* Dynamic Panels Stack Matching Exact UI Reference */}
+        <div className="space-y-6">
+          {scenes.map((scene) => {
+            const num = scene.sceneNumber;
+            const key = `scene_${num}`;
+            const imgKey = `${key}_image`;
+            const role: "setup" | "hazard" | "control" =
+              num === 1 ? "setup" : num === 2 ? "hazard" : "control";
+            const stageLabel =
+              num === 1
+                ? "SETUP"
+                : num === 2
+                ? "HAZARD / RISK STATE"
+                : num === 3
+                ? "CORRECTIVE CONTROL"
+                : (scene.caption || `SCENE ${num}`).toUpperCase();
+
+            const promptText =
+              visualStoryboard[key] ||
+              scene.prompt ||
+              scene.visualDescription ||
+              `Visual directive for Scene ${num}`;
+
+            const currentImage =
+              visualStoryboard[imgKey] ||
+              scene.imageUrl ||
+              generateSceneArtworkSVG(promptText, "16:9", num, stageLabel, role);
+
+            const isRenderingThis = generatingKey === key;
+            const hasError = !!sceneErrors[key];
+
+            return (
+              <div
+                key={key}
+                className="bg-white rounded-sm border border-[#1C1C1C]/10 p-5 sm:p-6 shadow-sm hover:border-[#1C1C1C]/30 transition space-y-4"
+              >
+                {/* Header row with Stage Badge and Exact JSON Key */}
+                <div className="flex items-center justify-between">
+                  {num === 1 ? (
+                    <span className="px-2.5 py-1 rounded-sm bg-blue-50 text-blue-700 border border-blue-200 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider">
+                      PANEL 1 &bull; SETUP
+                    </span>
+                  ) : num === 2 ? (
+                    <span className="px-2.5 py-1 rounded-sm bg-amber-50 text-amber-800 border border-amber-200 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider flex items-center space-x-1.5">
+                      <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
+                      <span>PANEL 2 &bull; HAZARD / RISK STATE</span>
+                    </span>
+                  ) : num === 3 ? (
+                    <span className="px-2.5 py-1 rounded-sm bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider flex items-center space-x-1.5">
+                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>PANEL 3 &bull; CORRECTIVE CONTROL</span>
+                    </span>
+                  ) : (
+                    <span className="px-2.5 py-1 rounded-sm bg-slate-100 text-slate-800 border border-slate-200 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider">
+                      PANEL {num} &bull; {stageLabel}
+                    </span>
+                  )}
+
+                  <span className="font-mono text-xs text-[#1C1C1C]/60 font-medium">
+                    visual_storyboard.{key}
+                  </span>
+                </div>
+
+                {/* Production Frame Image Preview Area */}
+                <div className="relative rounded-sm overflow-hidden border border-[#1C1C1C]/15 bg-[#0B0F19] aspect-video group shadow-inner">
+                  <img
+                    src={currentImage}
+                    alt={`Scene ${num} ${stageLabel}`}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.01]"
+                    onError={(e) => {
+                      (e.currentTarget as HTMLImageElement).src = generateSceneArtworkSVG(
+                        promptText,
+                        "16:9",
+                        num,
+                        stageLabel,
+                        role
+                      );
+                    }}
+                  />
+
+                  {/* Cinematic Production Frame Overlay Header */}
+                  <div className="absolute top-0 inset-x-0 bg-gradient-to-b from-black/80 via-black/40 to-transparent p-3 pt-2.5 flex items-center justify-between text-[10px] font-mono border-b border-red-500/30 pointer-events-none">
+                    <span className="font-bold tracking-wider text-red-500 flex items-center space-x-1.5">
+                      <span className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse" />
+                      <span>SAFETYSTORY AI &bull; PRODUCTION FRAME</span>
+                    </span>
+                    <span className="text-slate-400 tracking-wider">4K CINEMATIC RATIO</span>
+                  </div>
+
+                  {/* Bottom Badges */}
+                  <div className="absolute bottom-3 left-3 flex items-center space-x-2 z-10 pointer-events-none">
+                    <div className="px-2 py-0.5 bg-black/85 backdrop-blur-sm rounded text-[9px] font-mono text-emerald-400 font-bold border border-emerald-500/30 shadow-md">
+                      ✓ Rendered Asset
+                    </div>
+                  </div>
+
+                  <div className="absolute bottom-3 right-3 z-10 pointer-events-none">
+                    <div className="px-2.5 py-0.5 bg-[#FF5F1F] rounded-full text-[9px] font-mono text-white font-bold tracking-wider shadow-md">
+                      ✓ COMPLIANT STORYBOARD ASSET
+                    </div>
+                  </div>
+
+                  {/* Active Rendering Overlay */}
+                  {isRenderingThis && (
+                    <div className="absolute inset-0 bg-black/80 backdrop-blur-sm flex flex-col items-center justify-center space-y-2 z-20 text-white animate-in fade-in">
+                      <RefreshCw className="w-8 h-8 text-[#FF5F1F] animate-spin" />
+                      <span className="text-xs font-mono font-bold uppercase tracking-wider text-slate-100">
+                        Generating Scene {num} Visual...
+                      </span>
+                      <span className="text-[10px] text-slate-400 font-serif italic">
+                        Sending prompt to image generation model
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Error Overlay with Direct Retry */}
+                  {hasError && !isRenderingThis && (
+                    <div className="absolute inset-x-3 bottom-12 p-3 bg-red-950/90 border border-red-500/60 rounded-sm text-white text-xs z-20 flex items-center justify-between shadow-xl backdrop-blur-sm animate-in fade-in">
+                      <div className="flex items-center space-x-2 overflow-hidden mr-2">
+                        <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+                        <span className="text-red-200 font-serif text-[11px] truncate">
+                          {sceneErrors[key]}
+                        </span>
+                      </div>
+                      <button
+                        onClick={() => handleRenderScene(num, key, promptText)}
+                        className="px-2.5 py-1 bg-red-600 hover:bg-red-500 text-white text-[10px] font-bold uppercase tracking-wider rounded-sm cursor-pointer shrink-0 transition"
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* Prompt Directive Block */}
+                <div className="space-y-1.5">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-[#1C1C1C]/60 block">
+                    EXACT PROMPT DIRECTIVE:
+                  </span>
+                  <div className="p-3.5 bg-[#FDFBF7] rounded-sm border border-[#1C1C1C]/10 text-xs sm:text-sm text-[#1C1C1C] font-serif italic leading-relaxed select-all">
+                    &ldquo;{promptText}&rdquo;
+                  </div>
+                </div>
+
+                {/* Action Bar */}
+                <div className="flex items-center justify-between pt-2 border-t border-[#1C1C1C]/10">
+                  <button
+                    onClick={() => handleCopyPrompt(promptText, key)}
+                    className="flex items-center space-x-1.5 text-xs text-[#1C1C1C]/70 hover:text-[#FF5F1F] font-bold uppercase tracking-wider cursor-pointer transition"
+                  >
+                    {copiedPromptIndex === key ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-emerald-600" />
+                        <span className="text-emerald-700">Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>COPY PROMPT</span>
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    onClick={() => handleRenderScene(num, key, promptText)}
+                    disabled={isRenderingThis || isRenderingAll}
+                    className="flex items-center space-x-1.5 px-3.5 py-1.5 rounded-sm bg-[#1C1C1C] hover:bg-[#FF5F1F] text-white text-xs font-bold uppercase tracking-wider shadow-sm transition active:scale-95 cursor-pointer disabled:opacity-50"
+                  >
+                    {isRenderingThis ? (
+                      <>
+                        <RefreshCw className="w-3 h-3 animate-spin text-[#FF5F1F]" />
+                        <span>RENDERING...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="w-3 h-3 text-[#FF5F1F]" />
+                        <span>RENDER SCENE {num}</span>
+                      </>
+                    )}
+                  </button>
                 </div>
               </div>
-
-              {/* Prompt Directive */}
-              <div className="space-y-1">
-                <span className="text-[9px] font-bold uppercase tracking-widest text-[#1C1C1C]/60 block">
-                  Exact Prompt Directive:
-                </span>
-                <p className="text-xs text-[#1C1C1C] font-serif leading-relaxed line-clamp-3 bg-white p-2.5 rounded-sm border border-[#1C1C1C]/10">
-                  &ldquo;{scene1Prompt}&rdquo;
-                </p>
-              </div>
-            </div>
-
-            <div className="pt-2 border-t border-[#1C1C1C]/10 flex items-center justify-between gap-2">
-              <button
-                onClick={() => handleCopyPrompt(scene1Prompt, "scene_1")}
-                className="flex items-center space-x-1 text-[10px] text-[#1C1C1C]/70 hover:text-[#FF5F1F] font-bold uppercase tracking-wider cursor-pointer"
-              >
-                {copiedPromptIndex === "scene_1" ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
-                <span>{copiedPromptIndex === "scene_1" ? "Copied" : "Copy Prompt"}</span>
-              </button>
-
-              <button
-                onClick={() => handleRenderKeyImage("scene_1")}
-                disabled={generatingKey === "scene_1"}
-                className="flex items-center space-x-1.5 px-3 py-1.5 rounded-sm bg-[#1C1C1C] hover:bg-[#FF5F1F] text-white text-[10px] font-bold uppercase tracking-wider transition cursor-pointer"
-              >
-                <Sparkles className="w-3 h-3 text-[#FF5F1F]" />
-                <span>{generatingKey === "scene_1" ? "Rendering..." : "Render Scene 1"}</span>
-              </button>
-            </div>
-          </div>
-
-          {/* PANEL 2: HAZARD / RISK STATE */}
-          <div className="bg-[#FDFBF7] rounded-sm border border-[#1C1C1C]/10 p-5 space-y-4 shadow-sm hover:border-[#1C1C1C]/30 transition flex flex-col justify-between">
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="px-2.5 py-1 rounded-sm bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold uppercase tracking-widest flex items-center space-x-1">
-                  <AlertTriangle className="w-3 h-3 text-amber-600" />
-                  <span>Panel 2 &bull; Hazard / Risk State</span>
-                </span>
-                <span className="font-mono text-[10px] font-bold text-[#1C1C1C]/60">
-                  visual_storyboard.scene_2
-                </span>
-              </div>
-
-              {/* Rendered Artwork */}
-              <div className="relative rounded-sm overflow-hidden border border-[#1C1C1C]/15 bg-[#0F172A] aspect-video group">
-                <img
-                  src={visualStoryboard.scene_2_image || generateSceneArtworkSVG(scene2Prompt, "16:9", 2, "Hazard Threshold", "hazard")}
-                  alt="Scene 2 Hazard State"
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.02]"
-                  onError={(e) => {
-                    (e.currentTarget as HTMLImageElement).src = generateSceneArtworkSVG(scene2Prompt, "16:9", 2, "Hazard Threshold", "hazard");
-                  }}
-                />
-                <div className="absolute bottom-2 left-2 px-2 py-0.5 bg-black/85 backdrop-blur-sm rounded text-[9px] font-mono text-amber-400 font-bold border border-amber-500/30 shadow-md">
-                  ✓ Rendered Asset
-                </div>
-              </div>
-
-              {/* Prompt Directive */}
-              <div className="space-y-1">
-                <span className="text-[9px] font-bold uppercase tracking-widest text-[#1C1C1C]/60 block">
-                  Exact Prompt Directive:
-                </span>
-                <p className="text-xs text-[#1C1C1C] font-serif leading-relaxed line-clamp-3 bg-white p-2.5 rounded-sm border border-[#1C1C1C]/10">
-                  &ldquo;{scene2Prompt}&rdquo;
-                </p>
-              </div>
-            </div>
-
-            <div className="pt-2 border-t border-[#1C1C1C]/10 flex items-center justify-between gap-2">
-              <button
-                onClick={() => handleCopyPrompt(scene2Prompt, "scene_2")}
-                className="flex items-center space-x-1 text-[10px] text-[#1C1C1C]/70 hover:text-[#FF5F1F] font-bold uppercase tracking-wider cursor-pointer"
-              >
-                {copiedPromptIndex === "scene_2" ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
-                <span>{copiedPromptIndex === "scene_2" ? "Copied" : "Copy Prompt"}</span>
-              </button>
-
-              <button
-                onClick={() => handleRenderKeyImage("scene_2")}
-                disabled={generatingKey === "scene_2"}
-                className="flex items-center space-x-1.5 px-3 py-1.5 rounded-sm bg-[#1C1C1C] hover:bg-[#FF5F1F] text-white text-[10px] font-bold uppercase tracking-wider transition cursor-pointer"
-              >
-                <Sparkles className="w-3 h-3 text-[#FF5F1F]" />
-                <span>{generatingKey === "scene_2" ? "Rendering..." : "Render Scene 2"}</span>
-              </button>
-            </div>
-          </div>
-
-          {/* PANEL 3: CORRECTIVE CONTROL */}
-          <div className="bg-[#FDFBF7] rounded-sm border border-[#1C1C1C]/10 p-5 space-y-4 shadow-sm hover:border-[#1C1C1C]/30 transition flex flex-col justify-between">
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="px-2.5 py-1 rounded-sm bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-bold uppercase tracking-widest flex items-center space-x-1">
-                  <ShieldCheck className="w-3 h-3 text-emerald-600" />
-                  <span>Panel 3 &bull; Corrective Control</span>
-                </span>
-                <span className="font-mono text-[10px] font-bold text-[#1C1C1C]/60">
-                  visual_storyboard.scene_3
-                </span>
-              </div>
-
-              {/* Rendered Artwork */}
-              <div className="relative rounded-sm overflow-hidden border border-[#1C1C1C]/15 bg-[#0F172A] aspect-video group">
-                <img
-                  src={visualStoryboard.scene_3_image || generateSceneArtworkSVG(scene3Prompt, "16:9", 3, "Corrective Control", "control")}
-                  alt="Scene 3 Corrective Control"
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.02]"
-                  onError={(e) => {
-                    (e.currentTarget as HTMLImageElement).src = generateSceneArtworkSVG(scene3Prompt, "16:9", 3, "Corrective Control", "control");
-                  }}
-                />
-                <div className="absolute bottom-2 left-2 px-2 py-0.5 bg-black/85 backdrop-blur-sm rounded text-[9px] font-mono text-emerald-400 font-bold border border-emerald-500/30 shadow-md">
-                  ✓ Rendered Asset
-                </div>
-              </div>
-
-              {/* Prompt Directive */}
-              <div className="space-y-1">
-                <span className="text-[9px] font-bold uppercase tracking-widest text-[#1C1C1C]/60 block">
-                  Exact Prompt Directive:
-                </span>
-                <p className="text-xs text-[#1C1C1C] font-serif leading-relaxed line-clamp-3 bg-white p-2.5 rounded-sm border border-[#1C1C1C]/10">
-                  &ldquo;{scene3Prompt}&rdquo;
-                </p>
-              </div>
-            </div>
-
-            <div className="pt-2 border-t border-[#1C1C1C]/10 flex items-center justify-between gap-2">
-              <button
-                onClick={() => handleCopyPrompt(scene3Prompt, "scene_3")}
-                className="flex items-center space-x-1 text-[10px] text-[#1C1C1C]/70 hover:text-[#FF5F1F] font-bold uppercase tracking-wider cursor-pointer"
-              >
-                {copiedPromptIndex === "scene_3" ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
-                <span>{copiedPromptIndex === "scene_3" ? "Copied" : "Copy Prompt"}</span>
-              </button>
-
-              <button
-                onClick={() => handleRenderKeyImage("scene_3")}
-                disabled={generatingKey === "scene_3"}
-                className="flex items-center space-x-1.5 px-3 py-1.5 rounded-sm bg-[#1C1C1C] hover:bg-[#FF5F1F] text-white text-[10px] font-bold uppercase tracking-wider transition cursor-pointer"
-              >
-                <Sparkles className="w-3 h-3 text-[#FF5F1F]" />
-                <span>{generatingKey === "scene_3" ? "Rendering..." : "Render Scene 3"}</span>
-              </button>
-            </div>
-          </div>
+            );
+          })}
         </div>
       </div>
 

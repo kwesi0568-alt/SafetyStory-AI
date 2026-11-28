@@ -23,8 +23,15 @@ interface ToolboxTalkViewProps {
 }
 
 export const ToolboxTalkView: React.FC<ToolboxTalkViewProps> = ({ campaign }) => {
-  const { toolboxTalk, campaignTitle, slogan, coreRuleSummary } = campaign;
-  const [timeLeft, setTimeLeft] = useState((toolboxTalk.durationMinutes || 4) * 60);
+  const { toolboxTalk, campaignTitle, slogan } = campaign;
+  const coreRuleSummary =
+    campaign.coreRuleSummary ||
+    campaign.narrative?.keyLesson ||
+    campaign.narrative?.lessonTakeaway ||
+    "Verify physical controls, isolate hazards at the source, and apply Stop-Work Authority whenever conditions are uncertain.";
+  const discussionPoints = toolboxTalk?.discussionPoints || [];
+  const handsOnChecklist = toolboxTalk?.handsOnChecklist || [];
+  const [timeLeft, setTimeLeft] = useState((toolboxTalk?.durationMinutes || 4) * 60);
   const [timerActive, setTimerActive] = useState(false);
   const [checkedItems, setCheckedItems] = useState<Record<number, boolean>>({});
   const [copied, setCopied] = useState(false);
@@ -52,26 +59,26 @@ export const ToolboxTalkView: React.FC<ToolboxTalkViewProps> = ({ campaign }) =>
     setCheckedItems((prev) => ({ ...prev, [index]: !prev[index] }));
   };
 
-  const totalChecks = toolboxTalk.handsOnChecklist?.length || 0;
+  const totalChecks = handsOnChecklist.length;
   const completedChecks = Object.values(checkedItems).filter(Boolean).length;
   const progressPercent = totalChecks > 0 ? (completedChecks / totalChecks) * 100 : 0;
 
   const handleCopyTalk = () => {
     const talkText = `TOOLBOX SAFETY TALK: ${campaignTitle}
 Slogan: ${slogan}
-Duration: ${toolboxTalk.durationMinutes} Minutes
+Duration: ${toolboxTalk?.durationMinutes || 4} Minutes
 
 OPENING HOOK:
-${toolboxTalk.openingHook}
+${toolboxTalk?.openingHook || ""}
 
 DISCUSSION & DEBRIEF QUESTIONS:
-${toolboxTalk.discussionPoints.map((p, i) => `${i + 1}. ${p}`).join("\n")}
+${discussionPoints.map((p, i) => `${i + 1}. ${p}`).join("\n")}
 
 HANDS-ON INSPECTION CHECKLIST:
-${toolboxTalk.handsOnChecklist.map((c, i) => `[ ] ${c}`).join("\n")}
+${handsOnChecklist.map((c) => `[ ] ${c}`).join("\n")}
 
 CREW PLEDGE:
-"${toolboxTalk.crewPledge}"
+"${toolboxTalk?.crewPledge || ""}"
 `;
     navigator.clipboard.writeText(talkText);
     setCopied(true);
@@ -180,7 +187,7 @@ CREW PLEDGE:
         </p>
 
         <div className="space-y-3">
-          {toolboxTalk.discussionPoints.map((point, idx) => (
+          {discussionPoints.map((point, idx) => (
             <div
               key={idx}
               className="p-4 rounded-sm bg-[#F9F8F6] border border-[#1C1C1C]/10 flex items-start space-x-3.5 hover:border-[#1C1C1C]/30 transition"
@@ -219,7 +226,7 @@ CREW PLEDGE:
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {toolboxTalk.handsOnChecklist.map((item, idx) => {
+          {handsOnChecklist.map((item, idx) => {
             const isChecked = Boolean(checkedItems[idx]);
             return (
               <div

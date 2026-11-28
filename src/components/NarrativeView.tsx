@@ -37,16 +37,23 @@ export const NarrativeView: React.FC<NarrativeViewProps> = ({ campaign }) => {
   const [isIterating, setIsIterating] = useState(false);
   const [customPrompt, setCustomPrompt] = useState("");
   const [iterationResult, setIterationResult] = useState<string | null>(null);
+  const [copiedIteration, setCopiedIteration] = useState(false);
+  const [speechNotice, setSpeechNotice] = useState<string | null>(null);
 
   const audioCtxRef = useRef<AudioContext | null>(null);
   const ambientGainRef = useRef<GainNode | null>(null);
   const synthRef = useRef<SpeechSynthesis | null>(null);
   const currentUtteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
 
-  const { narrative, slogan, emotionalHook, campaignTitle } = campaign;
+  const { narrative, campaignTitle } = campaign;
+  const slogan = campaign.slogan || "Precision in Every Step. Home Safe Every Shift.";
+  const emotionalHook =
+    campaign.emotionalHook ||
+    narrative.hook ||
+    `Every verified safety control protects the people waiting for you at home regarding ${campaign.topic}.`;
 
   const narrativeSections = [
-    { label: "1. The Hook", content: narrative.hook || campaign.emotionalHook, type: "hook", desc: "Grabs immediate attention and establishes visceral stakes." },
+    { label: "1. The Hook", content: narrative.hook || emotionalHook, type: "hook", desc: "Grabs immediate attention and establishes visceral stakes." },
     { label: "2. Setting & Atmosphere", content: narrative.setting, type: "setting", desc: "Environmental context, physical pressures, and workplace conditions." },
     { label: "3. Characters & Dynamics", content: narrative.character, type: "character", desc: "The relatable frontline workforce, skills, and emotional motives." },
     { label: "4. Initial Situation", content: narrative.initialSituation || narrative.incitingIncident, type: "incident", desc: "Normal operations before the emergence of unforeseen hazard." },
@@ -121,7 +128,8 @@ export const NarrativeView: React.FC<NarrativeViewProps> = ({ campaign }) => {
 
   const handlePlayVoiceover = () => {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) {
-      alert("Speech synthesis is not supported in this browser environment.");
+      setSpeechNotice("Voice narration is not supported in this browser environment.");
+      setTimeout(() => setSpeechNotice(null), 4000);
       return;
     }
 
@@ -328,6 +336,11 @@ ${sectionBlocks}
             </select>
           </div>
         </div>
+        {speechNotice && (
+          <div className="w-full text-xs text-amber-800 bg-amber-50 border border-amber-200 px-3 py-2 rounded-sm">
+            {speechNotice}
+          </div>
+        )}
       </div>
 
       {/* Main Narrative Structure (The Visual Story Arc) */}
@@ -499,11 +512,12 @@ ${sectionBlocks}
               <button
                 onClick={() => {
                   navigator.clipboard.writeText(iterationResult);
-                  alert("Copied to clipboard!");
+                  setCopiedIteration(true);
+                  setTimeout(() => setCopiedIteration(false), 2000);
                 }}
-                className="text-xs text-[#1C1C1C]/60 hover:text-[#1C1C1C]"
+                className="text-xs text-[#1C1C1C]/60 hover:text-[#1C1C1C] cursor-pointer"
               >
-                Copy Output
+                {copiedIteration ? "Copied ✓" : "Copy Output"}
               </button>
             </div>
             <div className="whitespace-pre-wrap font-serif italic text-sm">{iterationResult}</div>

@@ -1,5 +1,5 @@
 import React from "react";
-import { Sparkles, ShieldAlert, BookOpen, PlusCircle, Download, Film } from "lucide-react";
+import { Sparkles, ShieldAlert, BookOpen, PlusCircle, Download, Film, HardDrive } from "lucide-react";
 import { SafetyCampaign } from "../types";
 
 export type NavTab = "creator" | "studio" | "vault" | "library";
@@ -9,6 +9,9 @@ export interface NavbarProps {
   onSelectTab: (tab: NavTab) => void;
   activeCampaign?: SafetyCampaign | null;
   onExportAll?: () => void;
+  onOpenGoogleDrive?: () => void;
+  isDriveConnected?: boolean;
+  driveUserEmail?: string | null;
   hasActiveCampaign?: boolean;
   activeCampaignTitle?: string;
 }
@@ -18,6 +21,9 @@ export const Navbar: React.FC<NavbarProps> = ({
   onSelectTab,
   activeCampaign,
   onExportAll,
+  onOpenGoogleDrive,
+  isDriveConnected,
+  driveUserEmail,
   hasActiveCampaign,
   activeCampaignTitle,
 }) => {
@@ -111,7 +117,32 @@ export const Navbar: React.FC<NavbarProps> = ({
           </nav>
 
           {/* Right Action Bar */}
-          <div className="flex items-center space-x-3">
+          <div className="flex items-center space-x-2 sm:space-x-3">
+            {onOpenGoogleDrive && (
+              <button
+                id="header-drive-btn"
+                onClick={onOpenGoogleDrive}
+                className={`flex items-center space-x-1.5 px-3 py-2 rounded-sm text-[11px] font-bold uppercase tracking-widest border transition shadow-sm cursor-pointer ${
+                  isDriveConnected
+                    ? "bg-[#FFF9F5] border-[#FF5F1F]/40 text-[#FF5F1F] hover:bg-[#FFF2EA]"
+                    : "bg-white hover:bg-[#F5F2ED] text-[#1C1C1C] border-[#1C1C1C]/10"
+                }`}
+                title={
+                  isDriveConnected
+                    ? `Google Drive connected (${driveUserEmail || "Active"})`
+                    : "Connect Google Drive"
+                }
+              >
+                <HardDrive className="w-3.5 h-3.5 text-[#FF5F1F]" />
+                <span className="hidden sm:inline">
+                  {isDriveConnected ? "Drive Connected" : "Google Drive"}
+                </span>
+                {isDriveConnected && (
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                )}
+              </button>
+            )}
+
             {onExportAll && (
               <button
                 id="header-export-btn"

@@ -16,6 +16,7 @@ import {
   Zap,
   Lock,
   Video,
+  HardDrive,
 } from "lucide-react";
 import { SafetyCampaign, StoryboardScene } from "../types";
 import { NarrativeView } from "./NarrativeView";
@@ -30,6 +31,7 @@ import { VideoGeneratorView } from "./VideoGeneratorView";
 interface StudioViewProps {
   campaign: SafetyCampaign;
   onOpenExporter: () => void;
+  onOpenGoogleDrive?: () => void;
   onUpdateSceneImage?: (sceneNumber: number, imageUrl: string) => void;
   onUpdateStoryboard?: (scenes: StoryboardScene[]) => void;
 }
@@ -47,6 +49,7 @@ export type StudioSubTab =
 export const StudioView: React.FC<StudioViewProps> = ({
   campaign,
   onOpenExporter,
+  onOpenGoogleDrive,
   onUpdateSceneImage,
   onUpdateStoryboard,
 }) => {
@@ -96,6 +99,17 @@ export const StudioView: React.FC<StudioViewProps> = ({
 
           {/* Action buttons */}
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {onOpenGoogleDrive && (
+              <button
+                onClick={onOpenGoogleDrive}
+                className="flex items-center space-x-2 px-3.5 py-3 rounded-sm bg-[#FFF9F5] hover:bg-[#FFF2EA] border border-[#FF5F1F]/40 text-[#FF5F1F] font-bold text-[11px] uppercase tracking-widest shadow-sm transition active:scale-95 cursor-pointer"
+                title="Sync and archive campaign directly to Google Drive"
+              >
+                <HardDrive className="w-4 h-4" />
+                <span>Google Drive</span>
+              </button>
+            )}
+
             <button
               onClick={() => setActiveSubTab("video")}
               className="flex items-center space-x-2 px-4 py-3 rounded-sm bg-[#FF5F1F] hover:bg-[#E04E13] text-white font-bold text-[11px] uppercase tracking-widest shadow-sm transition active:scale-95 cursor-pointer"
@@ -207,9 +221,10 @@ export const StudioView: React.FC<StudioViewProps> = ({
 
       {/* Render Active Studio Sub-View */}
       <div className="pt-2">
-        {activeSubTab === "story" && <NarrativeView campaign={campaign} />}
+        {activeSubTab === "story" && <NarrativeView key={campaign.id} campaign={campaign} />}
         {activeSubTab === "storyboard" && (
           <StoryboardView
+            key={campaign.id}
             campaign={campaign}
             onUpdateSceneImage={onUpdateSceneImage}
             onNavigateToVideo={() => setActiveSubTab("video")}
@@ -217,16 +232,17 @@ export const StudioView: React.FC<StudioViewProps> = ({
         )}
         {activeSubTab === "video" && (
           <VideoGeneratorView
+            key={campaign.id}
             campaign={campaign}
             onUpdateStoryboard={onUpdateStoryboard}
             onSwitchToStoryboard={() => setActiveSubTab("storyboard")}
           />
         )}
-        {activeSubTab === "toolbox" && <ToolboxTalkView campaign={campaign} />}
-        {activeSubTab === "simulator" && <InteractiveSimView campaign={campaign} />}
-        {activeSubTab === "posters" && <PosterStudioView campaign={campaign} />}
-        {activeSubTab === "multimedia" && <MultimediaView campaign={campaign} />}
-        {activeSubTab === "quiz" && <QuizView campaign={campaign} />}
+        {activeSubTab === "toolbox" && <ToolboxTalkView key={campaign.id} campaign={campaign} />}
+        {activeSubTab === "simulator" && <InteractiveSimView key={campaign.id} campaign={campaign} />}
+        {activeSubTab === "posters" && <PosterStudioView key={campaign.id} campaign={campaign} />}
+        {activeSubTab === "multimedia" && <MultimediaView key={campaign.id} campaign={campaign} />}
+        {activeSubTab === "quiz" && <QuizView key={campaign.id} campaign={campaign} />}
       </div>
     </div>
   );

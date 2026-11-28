@@ -1,5 +1,5 @@
 import React from "react";
-import { Download, FileCode, Printer, Check, X, FileText, Image as ImageIcon } from "lucide-react";
+import { Download, FileCode, Printer, Check, X, FileText, Image as ImageIcon, HardDrive } from "lucide-react";
 import { SafetyCampaign } from "../types";
 import { generatePosterSVG, downloadPosterAsPNG } from "../utils/posterSvg";
 
@@ -7,12 +7,14 @@ interface CampaignExporterProps {
   campaign: SafetyCampaign | null;
   isOpen: boolean;
   onClose: () => void;
+  onOpenGoogleDrive?: () => void;
 }
 
 export const CampaignExporter: React.FC<CampaignExporterProps> = ({
   campaign,
   isOpen,
   onClose,
+  onOpenGoogleDrive,
 }) => {
   if (!isOpen || !campaign) return null;
 
@@ -56,8 +58,8 @@ export const CampaignExporter: React.FC<CampaignExporterProps> = ({
   <div class="slogan">&ldquo;${campaign.slogan}&rdquo;</div>
 
   <div class="card">
-    <p><strong>Emotional Hook:</strong> ${campaign.emotionalHook}</p>
-    <p style="margin-top: 10px;"><strong>Core Life-Saving Rule:</strong> ${campaign.coreRuleSummary}</p>
+    <p><strong>Emotional Hook:</strong> ${campaign.emotionalHook || campaign.narrative?.hook || `Protecting everyone waiting at home during ${campaign.topic}.`}</p>
+    <p style="margin-top: 10px;"><strong>Core Life-Saving Rule:</strong> ${campaign.coreRuleSummary || campaign.narrative?.keyLesson || "Verify physical controls and invoke Stop-Work Authority whenever unsafe conditions arise."}</p>
   </div>
 
   <h2>1. The Safety Narrative: ${campaign.narrative.title || campaign.campaignTitle}</h2>
@@ -68,7 +70,7 @@ export const CampaignExporter: React.FC<CampaignExporterProps> = ({
   <p><strong>Critical Decision Point:</strong> ${campaign.narrative.criticalDecision || campaign.narrative.turningPoint || "Crew halts to inspect and apply controls"}</p>
   <p><strong>The Consequence / Outcome:</strong> ${campaign.narrative.consequence || "Near-miss avoided through proactive intervention"}</p>
   <p><strong>Resolution:</strong> ${campaign.narrative.interventionOrResolution || campaign.narrative.resolution || "System brought to verified zero-harm state"}</p>
-  <p><strong>Core Life-Saving Lesson:</strong> ${campaign.narrative.keyLesson || campaign.narrative.lessonTakeaway || campaign.coreRuleSummary}</p>
+  <p><strong>Core Life-Saving Lesson:</strong> ${campaign.narrative.keyLesson || campaign.narrative.lessonTakeaway || campaign.coreRuleSummary || "Verify physical controls before proceeding."}</p>
 
   <h2>2. 5-Scene Visual Storyboard</h2>
   ${campaign.storyboard
@@ -147,6 +149,36 @@ export const CampaignExporter: React.FC<CampaignExporterProps> = ({
         </div>
 
         <div className="space-y-3">
+          {onOpenGoogleDrive && (
+            <button
+              onClick={() => {
+                onClose();
+                onOpenGoogleDrive();
+              }}
+              className="w-full p-4 rounded-sm bg-[#FFF9F5] border border-[#FF5F1F]/40 hover:border-[#FF5F1F] flex items-center justify-between text-left transition group cursor-pointer shadow-sm"
+            >
+              <div className="flex items-center space-x-3">
+                <div className="p-2.5 rounded-sm bg-[#FF5F1F] text-white">
+                  <HardDrive className="w-5 h-5" />
+                </div>
+                <div>
+                  <div className="flex items-center space-x-2">
+                    <span className="text-sm font-serif font-bold text-[#1C1C1C] block group-hover:text-[#FF5F1F]">
+                      Google Drive Cloud Sync &amp; Archival
+                    </span>
+                    <span className="text-[9px] uppercase tracking-wider font-bold px-1.5 py-0.5 rounded-xs bg-[#FF5F1F] text-white">
+                      Cloud
+                    </span>
+                  </div>
+                  <span className="text-xs text-[#1C1C1C]/65 font-serif">
+                    Save directly to Google Drive (Full Package, Dossier, Talk Guide, or Data)
+                  </span>
+                </div>
+              </div>
+              <Download className="w-4 h-4 text-[#FF5F1F]" />
+            </button>
+          )}
+
           <button
             onClick={handleDownloadHTMLDossier}
             className="w-full p-4 rounded-sm bg-[#F9F8F6] border border-[#1C1C1C]/10 hover:border-[#FF5F1F] flex items-center justify-between text-left transition group cursor-pointer"

@@ -10,6 +10,7 @@ import {
   Shield,
   Calendar,
   Layers,
+  HardDrive,
 } from "lucide-react";
 import { SafetyCampaign } from "../types";
 
@@ -18,6 +19,7 @@ interface LibraryViewProps {
   onSelectCampaign: (campaign: SafetyCampaign) => void;
   onDeleteCampaign: (id: string) => void;
   onExportCampaign: (campaign: SafetyCampaign) => void;
+  onOpenGoogleDrive?: () => void;
 }
 
 export const LibraryView: React.FC<LibraryViewProps> = ({
@@ -25,6 +27,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   onSelectCampaign,
   onDeleteCampaign,
   onExportCampaign,
+  onOpenGoogleDrive,
 }) => {
   const [search, setSearch] = useState("");
 
@@ -52,15 +55,28 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           </p>
         </div>
 
-        <div className="relative w-full sm:w-72">
-          <Search className="w-4 h-4 text-[#1C1C1C]/40 absolute left-3.5 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search campaigns..."
-            className="w-full bg-[#F9F8F6] border border-[#1C1C1C]/10 rounded-sm pl-10 pr-4 py-2 text-xs font-serif text-[#1C1C1C] placeholder-[#1C1C1C]/40 focus:border-[#FF5F1F] focus:outline-none"
-          />
+        <div className="flex items-center space-x-2 w-full sm:w-auto">
+          {onOpenGoogleDrive && (
+            <button
+              onClick={onOpenGoogleDrive}
+              className="px-3.5 py-2 rounded-sm bg-[#FFF9F5] border border-[#FF5F1F]/30 hover:border-[#FF5F1F] text-[#FF5F1F] text-[11px] font-bold uppercase tracking-wider flex items-center space-x-1.5 transition cursor-pointer shrink-0"
+              title="Open Google Drive Cloud Archive"
+            >
+              <HardDrive className="w-3.5 h-3.5" />
+              <span>Drive Cloud</span>
+            </button>
+          )}
+
+          <div className="relative w-full sm:w-64">
+            <Search className="w-4 h-4 text-[#1C1C1C]/40 absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search campaigns..."
+              className="w-full bg-[#F9F8F6] border border-[#1C1C1C]/10 rounded-sm pl-10 pr-4 py-2 text-xs font-serif text-[#1C1C1C] placeholder-[#1C1C1C]/40 focus:border-[#FF5F1F] focus:outline-none"
+            />
+          </div>
         </div>
       </div>
 

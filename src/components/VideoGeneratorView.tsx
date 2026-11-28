@@ -53,6 +53,7 @@ import {
   VideoProjectConfig,
   VideoHistoryItem,
 } from "../types";
+import { generateSceneArtworkSVG } from "../utils/posterSvg";
 
 interface VideoGeneratorViewProps {
   campaign: SafetyCampaign;
@@ -413,7 +414,14 @@ export const VideoGeneratorView: React.FC<VideoGeneratorViewProps> = ({
         ...updatedScenes[sceneIdx],
         videoStatus: "generated",
         videoProgress: 100,
-        imageUrl: targetScene.imageUrl || `https://picsum.photos/seed/${encodeURIComponent(targetScene.caption.slice(0, 10))}/800/450`,
+        imageUrl:
+          targetScene.imageUrl ||
+          generateSceneArtworkSVG(
+            targetScene.prompt || targetScene.visualDescription || targetScene.caption,
+            config.format,
+            targetScene.sceneNumber,
+            targetScene.caption
+          ),
       };
       handleSceneChange(updatedScenes);
     } finally {
@@ -504,7 +512,14 @@ export const VideoGeneratorView: React.FC<VideoGeneratorViewProps> = ({
         ...s,
         videoStatus: "generated" as SceneVideoStatus,
         videoProgress: 100,
-        imageUrl: s.imageUrl || `https://picsum.photos/seed/${encodeURIComponent(s.caption.slice(0, 10))}/800/450`,
+        imageUrl:
+          s.imageUrl ||
+          generateSceneArtworkSVG(
+            s.prompt || s.visualDescription || s.caption,
+            config.format,
+            s.sceneNumber,
+            s.caption
+          ),
         videoGeneratedTimestamp: Date.now(),
       }));
 
